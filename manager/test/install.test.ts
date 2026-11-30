@@ -345,6 +345,11 @@ describe('a local site, not started', () => {
         assert.equal(result.code, 0, result.stderr);
     });
 
+    test('ghost.env turns off new-device verification, which would email a code', () => {
+        const values = env.toRecord(readFileSync(join(h.dir, 'ghost.env'), 'utf8'));
+        assert.deepEqual(values, { security__staffDeviceVerification: 'false' });
+    });
+
     test('the default port skips one a container publishes', () => {
         assert.equal(env.get(readFileSync(join(h.dir, '.env'), 'utf8'), 'GHOST_PORT'), '2369');
     });
@@ -430,6 +435,7 @@ describe('a local site with Mailpit, not started', () => {
         const values = env.toRecord(readFileSync(join(h.dir, 'ghost.env'), 'utf8'));
         const project = env.get(readFileSync(join(h.dir, '.env'), 'utf8'), 'COMPOSE_PROJECT_NAME');
         assert.deepEqual(values, {
+            security__staffDeviceVerification: 'false',
             mail__transport: 'SMTP',
             mail__options__host: `mailpit-${project}`,
             mail__options__port: '1025',
@@ -592,6 +598,14 @@ describe('a production site, not started', () => {
         assert.ok(metadata.payload['caddy/Caddyfile'] && metadata.payload['tinybird/Dockerfile']);
         // The email lives in the routes, where changing it takes effect.
         assert.equal(env.get(readFileSync(join(h.dir, '.env'), 'utf8'), 'ACME_EMAIL'), undefined);
+        // Production keeps Ghost's new-device verification.
+        assert.equal(
+            env.get(
+                readFileSync(join(h.dir, 'ghost.env'), 'utf8'),
+                'security__staffDeviceVerification',
+            ),
+            undefined,
+        );
         assert.ok(!compose.some((args) => args[0] === 'run' || args[0] === 'up'));
     });
 });
