@@ -102,7 +102,7 @@ services:
       - ghost_network
 
   activitypub:
-    image: ghcr.io/tryghost/activitypub:1.3.6@sha256:22588592ce1d02351a22e14725a46b87ddea84c84f22f65cf063d9d5f4880e36
+    image: ghcr.io/tryghost/activitypub:1.3.7@sha256:5a38227c42b9f2f2beb9add2b2ddfdfe922b63579e474819f3d67f341ca168c0
     restart: always
     expose:
       - "8080"
@@ -187,7 +187,7 @@ services:
     tty: true
 
   activitypub-migrate:
-    image: ghcr.io/tryghost/activitypub-migrations:1.3.6@sha256:8eb33c6331d6cc37f6ed95755f1baaebd066e904ffb6670dfa217427807f3d18
+    image: ghcr.io/tryghost/activitypub-migrations:1.3.7@sha256:99cb03c660fd7681678f77fd10a3b5e7c86b7d73e27962d47b11043f32e602fb
     environment:
       MYSQL_DB: mysql://${DATABASE_USER:-ghost}:${DATABASE_PASSWORD:?DATABASE_PASSWORD environment variable is required}@tcp(db:3306)/activitypub
     networks:
