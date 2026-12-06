@@ -143,11 +143,10 @@ describe('.env', () => {
         assert.match(result.errors, /warning .*mode is 0644; it holds credentials/);
     });
 
-    test('a local site needs URL too: compose.yml no longer guards it', async () => {
+    test('Compose guards URL itself, so validation does not list it twice', async () => {
         makeSite(h, { ...LOCAL, URL: undefined });
         const result = await validate();
-        assert.equal(result.code, 1);
-        assert.match(result.errors, /URL is required for mode local/);
+        assert.doesNotMatch(result.errors, /\.env +URL is required/);
     });
 });
 

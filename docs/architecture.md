@@ -126,20 +126,20 @@ sites installed before, keeping any file in them that was edited. Caddy routes a
 route edits and reload instructions.
 
 `src/shared.ts` is the shared Caddy: one Caddy project per daemon (`install
---infra`, the `infra` profile, and metadata of the `infra` mode with no
-Ghost, so that `self-update` can keep its stack files and launcher current
-without a backup, as it holds no data), on a network the manager creates
-and labels with its directory, so no Compose project's `down` removes it. A
-production install finds it by that network and selects the `shared-caddy` profile: Caddy's
-own payload is left out, and its routes are a file in the shared Caddy's
-`caddy/sites/`. The manager cannot see that directory, so it reads and writes
-it through the running Caddy container (Engine API exec), as the directory's
-owner; Caddy validates the whole configuration before it is reloaded, and
-routes it refuses are removed. Duplicate domains (from Caddy's loaded
-configuration) and projects (a routes file of that name) are refused before
-any write. `remove` and a failed install's undo take a site's routes out
-again. A site's backup holds a copy (`routes.caddy`), which a restore writes
-back when the shared Caddy has none for the project.
+--infra`, with its own stack files in the payload's `infra/` and metadata of
+the `infra` mode with no Ghost, so that `self-update` can keep them and the
+launcher current without a backup, as it holds no data), on a network the
+manager creates and labels with its directory, so no Compose project's `down`
+removes it. It names no site: it obtains certificates on demand and passes
+each request to `<host>.ghost.internal` on that network. A production install
+finds it by the network and selects the `shared-caddy` profile, which runs
+the site's own Caddy as `caddy-internal`: no published port, plain HTTP, and
+the site's domains as its aliases on the shared network. The site's routes
+and Caddy files stay in its own directory, so the file inventory, backup,
+restore and `self-update` treat them as a single site's, and nothing is ever
+written in the shared Caddy's directory for a site. Before any write, an
+install refuses a domain another site's Caddy has on the network. A restore
+refuses a backup of such a site on a server with no shared Caddy.
 
 `src/bundle/manifest.ts` defines the migration bundle schema and depends only on
 zod so the exporter can share it. Import policy stays outside that schema.

@@ -1,29 +1,22 @@
-// The shared Caddy, against the real daemon and a real Caddy: a site's
-// routes written, validated and loaded through the running container, its
-// Ghost reached by its unique alias on the shared network, a taken domain or
-// project refused, routes Caddy refuses taken out again, and removal.
+// The shared Caddy, against the real daemon and a real Caddy: a site's own
+// Caddy reached through it by the site's domain, which is its name on the
+// shared network; the shared Caddy's forwarded headers passed on to Ghost; a
+// certificate only for a name a site has; a taken domain refused; and a site
+// taken down, which changes nothing in the shared Caddy.
 //
-// The shared Caddy here is the stack's own compose.yml with the `infra`
-// profile, on a network of this run's rather than the real one. The site's
-// Ghost is a stand-in that answers as a Ghost of its URL would: the real one
-// is tests/e2e/shared-caddy.sh's.
+// The shared Caddy here is its own stack (infra/), on a network of this run's
+// rather than the real one. The site's Ghost is a stand-in that answers as a
+// Ghost of its URL would: the real one is tests/e2e/shared-caddy.sh's.
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { after, before, test } from 'node:test';
-import { renderRoutes } from '../../src/caddy.ts';
+import { SHARED_GLOBAL, SHARED_GLOBAL_FILE, renderRoutes } from '../../src/caddy.ts';
+import type { HttpsAnswer } from '../../src/clients.ts';
 import { listContainers } from '../../src/docker/client.ts';
 import { CliError } from '../../src/errors.ts';
 import { PROJECT_LABEL } from '../../src/project.ts';
-import {
-    addRoutes,
-    refuseTaken,
-    removeRoutes,
-    routeFiles,
-    servedHosts,
-    SERVICE_LABEL,
-    type SharedCaddy,
-} from '../../src/shared.ts';
+import { refuseTaken, SERVICE_LABEL, type SharedCaddy } from '../../src/shared.ts';
 import { makeSite, named, realIo, type TestSite } from './site.ts';
 
 const io = realIo();
@@ -32,29 +25,24 @@ const CADDY_IMAGE = /image: (caddy:\S+)/.exec(
     readFileSync(join(import.meta.dirname, '..', '..', '..', 'compose.yml'), 'utf8'),
 )![1]!;
 
-const ingress: [string, string][] = [
-    ['INGRESS_NETWORK', INGRESS],
-    ['INGRESS_EXTERNAL', 'true'],
-];
-
 let infra: TestSite;
 let delta: TestSite;
 let shared: SharedCaddy;
 
-/** Delta's Ghost: Caddy answering every request as Ghost's site endpoint does. */
+/**
+ * Delta's Ghost: Caddy answering every request as Ghost's site endpoint does,
+ * and saying in Location which protocol it was told the visitor used.
+ */
 const STAND_IN = `services:
   ghost:
     image: ${CADDY_IMAGE}
-    command: ["caddy", "respond", "--listen", ":2368", "--body", '{"site":{"url":"https://delta.test/"}}']
+    command: ["caddy", "respond", "--listen", ":2368", "--header", "Location: /{http.request.header.X-Forwarded-Proto}", "--body", '{"site":{"url":"https://delta.test/"}}']
     healthcheck:
       test: [CMD, wget, -q, -O, /dev/null, "http://127.0.0.1:2368/"]
       interval: 1s
       start_period: 0s
     ports: !reset []
 `;
-
-const routes = (project: string, domain: string) =>
-    renderRoutes({ project, domain, adminDomain: '', email: '', activitypub: false });
 
 before(
     async () => {
@@ -64,17 +52,34 @@ before(
             body: { Name: INGRESS },
         });
         assert.equal(created.status, 201, created.body.toString());
-        infra = makeSite(io, 'shared-caddy', { profiles: 'infra', env: ingress });
+        infra = makeSite(io, 'shared-caddy', {
+            profiles: 'infra',
+            infra: true,
+            env: [['INGRESS_NETWORK', INGRESS]],
+            override: 'services:\n  caddy:\n    ports: !reset []\n',
+        });
         // Certificates from Caddy's own CA at once, rather than ACME's.
-        mkdirSync(join(infra.dir, 'caddy', 'global'), { recursive: true });
         writeFileSync(join(infra.dir, 'caddy', 'global', 'test.caddy'), 'local_certs\n');
         delta = makeSite(io, 'behind-delta', {
             profiles: 'shared-caddy',
             url: 'https://delta.test',
-            env: ingress,
+            env: [
+                ['INGRESS_NETWORK', INGRESS],
+                ['INGRESS_HOST', 'delta.test'],
+            ],
             override: STAND_IN,
+            // As install writes them for a site behind the shared Caddy.
+            caddy: renderRoutes({
+                project: named('behind-delta'),
+                domain: 'delta.test',
+                adminDomain: '',
+                email: '',
+                activitypub: false,
+                shared: true,
+            }),
         });
-        await Promise.all([infra.up('caddy'), delta.up('ghost')]);
+        writeFileSync(join(delta.dir, SHARED_GLOBAL_FILE), SHARED_GLOBAL);
+        await Promise.all([infra.up('caddy'), delta.up('ghost', 'caddy-internal')]);
         const [container] = await listContainers(io.docker, {
             labels: [`${PROJECT_LABEL}=${infra.project}`, `${SERVICE_LABEL}=caddy`],
         });
@@ -95,20 +100,9 @@ after(async () => {
     await io.docker({ method: 'DELETE', path: `/networks/${INGRESS}` }).catch(() => undefined);
 });
 
-const sitesFile = (name: string) => join(infra.dir, 'caddy', 'sites', name);
-
-test("a site's routes are written as the directory's owner, validated and loaded", async () => {
-    await addRoutes(io, shared, delta.project, routes(delta.project, 'delta.test'));
-    const file = sitesFile(`${delta.project}.caddy`);
-    assert.ok(existsSync(file));
-    const owner = statSync(join(infra.dir, 'caddy', 'sites'));
-    assert.equal(statSync(file).uid, owner.uid);
-    assert.ok(!existsSync(`${file}.new`));
-    assert.ok((await servedHosts(io, shared.container!)).has('delta.test'));
-});
-
-test("the site's Ghost answers through the shared Caddy, by its alias on the shared network", async () => {
-    const answer = await io.siteNetwork(
+/** `name` asked of the shared Caddy over TLS, from its network. */
+const ask = (name: string, attempts = 30): Promise<HttpsAnswer> =>
+    io.siteNetwork(
         [
             {
                 ID: shared.container!.id,
@@ -122,17 +116,17 @@ test("the site's Ghost answers through the shared Caddy, by its alias on the sha
         ['caddy'],
         async (network) => {
             assert.equal(network.name, INGRESS);
-            // Caddy issues its internal certificate in the background.
-            for (let attempt = 0; ; attempt += 1) {
+            // Caddy obtains the certificate when the name is first asked for.
+            for (let attempt = 1; ; attempt += 1) {
                 try {
                     return await io.clients.https({
                         host: network.address('caddy')!.host,
                         port: 443,
-                        servername: 'delta.test',
+                        servername: name,
                         path: '/ghost/api/admin/site/',
                     });
                 } catch (error) {
-                    if (attempt === 30) {
+                    if (attempt >= attempts) {
                         throw error;
                     }
                     await new Promise((resolve) => setTimeout(resolve, 1000));
@@ -140,39 +134,39 @@ test("the site's Ghost answers through the shared Caddy, by its alias on the sha
             }
         },
     );
+
+test("the site's Ghost answers through the shared Caddy and its own, told the visitor used HTTPS", async () => {
+    const answer = await ask('delta.test');
     assert.equal(answer.status, 200);
     assert.match(answer.body, /"url":"https:\/\/delta\.test\/"/);
+    // The shared Caddy's X-Forwarded-Proto, passed on by the site's Caddy.
+    assert.equal(answer.location, '/https');
 });
 
-test('a taken project or domain is refused before anything is written', async () => {
-    const before = await routeFiles(io, shared.container!);
-    await assert.rejects(
-        refuseTaken(io, shared, delta.project, ['other.test']),
-        (error: unknown) => error instanceof CliError && /already has routes/.test(error.message),
-    );
+test('a name no site has gets no certificate', async () => {
+    await assert.rejects(ask('nobody.test', 2));
+});
+
+test('a domain another site answers to is refused; a free one, or its own, is not', async () => {
     await assert.rejects(
         refuseTaken(io, shared, named('echo'), ['other.test', 'DELTA.test']),
         (error: unknown) =>
-            error instanceof CliError && /already serves delta\.test/.test(error.message),
+            error instanceof CliError &&
+            /delta\.test is already served behind the shared Caddy/.test(error.message),
     );
     await refuseTaken(io, shared, named('echo'), ['echo.test']);
-    assert.deepEqual(await routeFiles(io, shared.container!), before);
+    await refuseTaken(io, shared, delta.project, ['delta.test']);
 });
 
-test('routes Caddy refuses are taken out again, and Caddy keeps serving', async () => {
-    const project = named('broken');
-    await assert.rejects(
-        addRoutes(io, shared, project, 'broken.test {\n\treverse_proxy {\n'),
-        (error: unknown) => error instanceof CliError && /does not accept/.test(error.message),
-    );
-    assert.ok(!existsSync(sitesFile(`${project}.caddy`)));
-    assert.ok((await servedHosts(io, shared.container!)).has('delta.test'));
-});
-
-test('removing a site removes its routes, and Caddy reloads without them', async () => {
-    await removeRoutes(io, shared, delta.project);
-    assert.ok(!existsSync(sitesFile(`${delta.project}.caddy`)));
-    assert.ok(!(await servedHosts(io, shared.container!)).has('delta.test'));
-    // Already gone is not an error.
-    await removeRoutes(io, shared, delta.project);
+test('a site taken down frees its domain, with nothing done to the shared Caddy', async () => {
+    assert.ok((await delta.down()).ok);
+    await refuseTaken(io, shared, named('echo'), ['delta.test']);
+    // Its certificate is still held; there is no site to pass the request to.
+    assert.equal((await ask('delta.test', 1)).status, 502);
+    // The same container, never restarted.
+    const [container] = await listContainers(io.docker, {
+        labels: [`${PROJECT_LABEL}=${infra.project}`, `${SERVICE_LABEL}=caddy`],
+    });
+    assert.equal(container!.id, shared.container!.id);
+    assert.equal(container!.state, 'running');
 });

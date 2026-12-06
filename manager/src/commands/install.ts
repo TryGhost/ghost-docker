@@ -1,7 +1,7 @@
 // `install`: a local or production site, configured, started and verified.
 // A production site has Caddy, or with --no-caddy, the operator's own proxy;
 // with --infra, the shared Caddy (shared.ts), and on a server that has one, a
-// production site behind it.
+// production site's own Caddy is put behind it.
 // `run` takes the parts in order, each a function of its own: refusals that
 // need nothing; with --import, the bundle (import.ts); preflight, ports, the
 // exact Ghost image and a free project name, still changing nothing; then
@@ -11,7 +11,7 @@
 import { randomBytes } from 'node:crypto';
 import { existsSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { ACME_EMAIL, isHostname, renderRoutes, SITE_FILE, writeRoutes } from '../caddy.ts';
+import { ACME_EMAIL, isHostname, SHARED_GLOBAL_FILE, SITE_FILE, writeRoutes } from '../caddy.ts';
 import { ALL_PROFILES, compose, composePs, upAndWait } from '../compose.ts';
 import { createNetwork, MANAGED_LABEL } from '../docker/client.ts';
 import { z } from 'zod';
@@ -37,6 +37,7 @@ import {
     makeDirectories,
     managerPin,
     payloadConflicts,
+    infraStackDir,
     payloadFiles,
     stackDir,
     writeLauncher,
@@ -48,8 +49,8 @@ import {
     ENV_FILE,
     generatedSettings,
     GHOST_ENV_FILE,
-    ingressSettings,
     INFRA_PROFILE,
+    INTERNAL_CADDY,
     MAILPIT_DATA_DIR,
     SHARED_CADDY_PROFILE,
     META_FILE,
@@ -59,7 +60,6 @@ import {
     type SiteMode,
 } from '../site.ts';
 import {
-    addRoutes,
     describeShared,
     findSharedCaddy,
     INFRA_DIR_LABEL,
@@ -67,8 +67,6 @@ import {
     INFRA_PROJECT_LABEL,
     INGRESS_NETWORK,
     refuseTaken,
-    routesPath,
-    runningCaddy,
     type SharedCaddy,
 } from '../shared.ts';
 import { takenPorts } from '../ports.ts';
@@ -271,7 +269,6 @@ function infraConflict(flags: Flags): string | null {
             ['--domain', flags.domain !== undefined],
             ['--admin-domain', flags.adminDomain !== undefined],
             ['--no-caddy', flags.noCaddy],
-            ['--email', flags.email !== undefined],
             ['--port', flags.port !== undefined],
             ['--version', flags.version !== undefined],
             ['--ghost-image', flags.ghostImage !== undefined],
@@ -522,7 +519,12 @@ async function prepare(
     // installed behind it.
     const shared = intent.layout === 'production' ? await findSharedCaddy(io) : null;
     if (shared !== null) {
-        runningCaddy(shared);
+        if (flags.email !== undefined) {
+            throw new UsageError(
+                `--email is the ACME account of the Caddy that obtains certificates, which for this site is\n` +
+                    `  ${describeShared(shared)}: set it there (caddy/global/, docs/caddy.md#the-shared-caddy).`,
+            );
+        }
         ok(io, 'shared caddy', `${describeShared(shared)} will serve this site`);
     }
     const layout: Layout = shared === null ? intent.layout : SHARED_CADDY_PROFILE;
@@ -676,7 +678,7 @@ async function createSite(site: Site, created: Created, importing: Importing | n
     makeDataDirectories(site, created, importing !== null);
     await validateConfiguration(site);
     await importing?.load(created, site.profiles, site.ghost.version);
-    await writeSiteRoutes(site, created);
+    writeSiteRoutes(site, created);
     writeSiteMetadata(site, created);
     if (site.flags.noStart) {
         site.io.stdout('\nNot starting: --no-start was given.\n');
@@ -698,7 +700,7 @@ function writeStack(site: Site, created: Created) {
     ok(
         io,
         'stack files',
-        `compose.yml, ${site.layout === 'production' ? 'caddy/, mysql-init/, tinybird/' : site.layout === SHARED_CADDY_PROFILE ? 'mysql-init/, tinybird/' : 'mysql-init/'} from the manager image`,
+        `compose.yml, ${site.layout === 'production' || site.layout === SHARED_CADDY_PROFILE ? 'caddy/, mysql-init/, tinybird/' : 'mysql-init/'} from the manager image`,
     );
     writeLauncher(dir, io.env, { image: pin!, channel: site.release.channel }, created);
     created.save();
@@ -718,7 +720,6 @@ function writeEnv(site: Site, created: Created) {
         port: site.port,
         mailpitPort: site.mailpitPort,
         ports: { http: String(PRODUCTION_PORTS.http), https: String(PRODUCTION_PORTS.https) },
-        ingress: site.shared?.network ?? null,
         database: { user: 'ghost', password: secret(), rootPassword: secret() },
     });
     if (intent.services.includes('supervisor')) {
@@ -803,44 +804,33 @@ async function validateConfiguration({ io, dir, intent }: Site) {
 }
 
 /**
- * A production site's Caddy routes, in its own caddy/sites/, or behind the
- * shared Caddy in the shared Caddy's, which then validates and reloads them.
- * Written once; from here on the file is the operator's.
+ * A production site's Caddy routes. Behind the shared Caddy they are served
+ * over plain HTTP, and the site's Caddy is told to trust it (caddy.ts).
+ * Written once; from here on the files are the operator's.
  */
-async function writeSiteRoutes(
-    { io, dir, layout, project, intent, shared }: Site,
-    created: Created,
-) {
+function writeSiteRoutes({ io, dir, layout, project, intent }: Site, created: Created) {
     if (layout !== 'production' && layout !== SHARED_CADDY_PROFILE) {
         return;
     }
     const { domain, adminDomain, email, services } = intent;
-    const routes = {
+    const shared = layout === SHARED_CADDY_PROFILE;
+    created.file(join(dir, SITE_FILE));
+    if (shared) {
+        created.file(join(dir, SHARED_GLOBAL_FILE));
+    }
+    writeRoutes(dir, {
         project,
         domain,
         adminDomain,
         email,
         activitypub: services.includes('activitypub'),
-    };
-    const names = [domain, adminDomain].filter(Boolean).join(' and ');
-    if (shared !== null) {
-        // Claimed once written: a file another installation wrote is refused, never removed.
-        await io.busy('Adding the routes to the shared Caddy', () =>
-            addRoutes(io, shared, project, renderRoutes(routes), (token) => {
-                created.routes = token ?? false;
-                created.save();
-            }),
-        );
-        ok(
-            io,
-            'routes',
-            `${routesPath(shared, project)}: routes for ${names}, loaded by the shared Caddy; yours to edit`,
-        );
-        return;
-    }
-    created.file(join(dir, SITE_FILE));
-    writeRoutes(dir, routes);
-    ok(io, SITE_FILE, `routes for ${names}; yours to edit`);
+        shared,
+    });
+    ok(
+        io,
+        SITE_FILE,
+        `routes for ${[domain, adminDomain].filter(Boolean).join(' and ')}${shared ? ', served to the shared Caddy over HTTP' : ''}; yours to edit`,
+    );
 }
 
 function writeSiteMetadata(site: Site, created: Created) {
@@ -888,6 +878,9 @@ async function startAndVerify({ io, dir, layout }: Site, created: Created) {
 
 // --- The shared Caddy ------------------------------------------------------------
 
+/** The shared Caddy's ACME account, written when --email names one. */
+const ACME_FILE = join('caddy', 'global', 'acme.caddy');
+
 /**
  * `install --infra`: the shared Caddy, alone, in its own directory and
  * project, on a network of its own that each production site installed after
@@ -905,26 +898,36 @@ async function installInfra(target: Target, flags: Flags, requested: Requested):
                 `  longer holds it, remove the network first: docker network rm ${existing.network}. Nothing has been changed.`,
         );
     }
+    if (clone) {
+        throw new CliError(
+            'the shared Caddy is installed from the manager image, into a directory of its own, and this\n' +
+                '  directory is a checkout of the repository. Nothing has been changed.',
+        );
+    }
+    const stack = infraStackDir(io.env);
     await preflight(io, context);
     await sitePorts(io, INFRA_PROFILE, undefined, false);
-    const pin = clone
-        ? null
-        : await io.busy('Resolving the manager image', () => managerPin(io, context));
+    const pin = await io.busy('Resolving the manager image', () => managerPin(io, context));
     const project = flags.name ?? INFRA_PROJECT;
     await refuseForeignProject(io, project, dir);
 
     const created = new Created(io, context, dir);
     try {
         heading(io, 'Writing the shared Caddy');
-        if (!clone) {
-            const files = payloadFiles(target.stack, INFRA_PROFILE);
-            writePayload(dir, target.stack, files, created);
-            ok(io, 'stack files', 'compose.yml and caddy/ from the manager image');
-            writeLauncher(dir, io.env, { image: pin!, channel: release.channel }, created);
-            ok(io, 'ghost-docker', `the launcher, pinned to ${pin!}`);
+        writePayload(dir, stack, payloadFiles(stack), created);
+        ok(io, 'stack files', 'compose.yml and caddy/ from the manager image');
+        writeLauncher(dir, io.env, { image: pin, channel: release.channel }, created);
+        ok(io, 'ghost-docker', `the launcher, pinned to ${pin}`);
+        if (flags.email !== undefined) {
+            const account = join(dir, ACME_FILE);
+            created.file(account);
+            atomicWrite(
+                account,
+                `# The ACME account, which receives Let's Encrypt's expiry notices.\nemail ${flags.email}\n`,
+                0o644,
+            );
+            ok(io, ACME_FILE, `the ACME account ${flags.email}; yours to edit`);
         }
-        // Where the members' routes go; Caddy mounts caddy/ whole.
-        makeDirectories(join(dir, 'caddy', 'sites'), created.directories);
         const path = join(dir, ENV_FILE);
         created.file(path);
         atomicWrite(
@@ -938,10 +941,9 @@ async function installInfra(target: Target, flags: Flags, requested: Requested):
                     RESTART_POLICY: 'unless-stopped',
                     HTTP_PORT: String(PRODUCTION_PORTS.http),
                     HTTPS_PORT: String(PRODUCTION_PORTS.https),
-                    ...ingressSettings(INGRESS_NETWORK),
                 }),
-                '# The shared Caddy: Caddy alone, serving the production sites on this server.\n' +
-                    '# Their routes are in caddy/sites/, one file each; see docs/caddy.md.\n',
+                '# The shared Caddy: Caddy alone, holding ports 80 and 443 for the production sites on\n' +
+                    '# this server. Each site keeps its routes in its own directory; see docs/caddy.md.\n',
             ),
             PRIVATE,
         );
@@ -954,13 +956,13 @@ async function installInfra(target: Target, flags: Flags, requested: Requested):
         });
         // Only now: one another installation created meanwhile is not this one's to remove.
         created.network = INGRESS_NETWORK;
-        ok(io, 'network', `${INGRESS_NETWORK}, which the services of each site behind it join`);
+        ok(io, 'network', `${INGRESS_NETWORK}, which the Caddy of each site behind it joins`);
         created.file(join(dir, META_FILE));
         writeMetadata(
             dir,
             infraMetadata({
-                channel: clone ? null : release.channel,
-                source: clone ? 'checkout' : 'image',
+                channel: release.channel,
+                source: 'image',
                 stack: { version: release.version, image: pin },
                 project,
                 dir,
@@ -1022,8 +1024,8 @@ async function installInfra(target: Target, flags: Flags, requested: Requested):
             ...(flags.noStart
                 ? []
                 : [
-                      './ghost-docker install --domain example.com: it joins this Caddy, and its routes',
-                      'are written to caddy/sites/ here.',
+                      './ghost-docker install --domain example.com: its own Caddy joins this one, which',
+                      'obtains its certificate when the domain is first asked for.',
                   ]),
             '',
         ].join('\n'),
@@ -1130,7 +1132,7 @@ function printSummary(site: Site, importing: Importing | null) {
             ...(site.shared === null
                 ? []
                 : [
-                      `  Routes       ${routesPath(site.shared, site.project)}, served by the shared Caddy`,
+                      `  Ingress      ${describeShared(site.shared)}, through this site's ${INTERNAL_CADDY}`,
                   ]),
             ...(ghostChannelOf(ghost.image) === 'nightly'
                 ? [

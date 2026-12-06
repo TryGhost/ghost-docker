@@ -1,7 +1,7 @@
 // The shared Caddy, against a scripted daemon and Compose: `install --infra`,
 // a production install joining it, the refusals before anything is written,
-// and `list`, `check`, `remove` and `config validate` knowing about it. What
-// the real Caddy does with the routes is test/integration/shared.test.ts, and
+// and `list`, `check` and `config validate` knowing about it. What the real
+// Caddy does with a site behind it is test/integration/shared.test.ts, and
 // several sites on one server tests/e2e/shared-caddy.sh.
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
@@ -9,11 +9,11 @@ import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'no
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, test } from 'node:test';
 import * as env from '../src/env.ts';
-import { payloadFiles } from '../src/payload.ts';
+import { infraStackDir, payloadFiles } from '../src/payload.ts';
 import { layoutOf, readSettings, siteFacts, siteMode } from '../src/site.ts';
 import { verifyIngress } from '../src/verify.ts';
 import { failed, harness, ok, type Harness } from './helpers.ts';
-import { CADDY, fakeShared, sharedApi, type FakeShared } from './shared-caddy.ts';
+import { CADDY, fakeShared, sharedApi, siteCaddy, type FakeShared } from './shared-caddy.ts';
 import { imageApi, imageStack, rootContainer } from './site.ts';
 
 let h: Harness;
@@ -27,7 +27,7 @@ beforeEach(() => {
     compose = [];
     ps = () => '';
     const images = imageApi();
-    const caddy = sharedApi(shared);
+    const caddy = sharedApi(shared, () => h.daemon.containers ?? []);
     h.daemon.api = (request) => images(request) ?? caddy(request);
     h.daemon.run = rootContainer;
     h.daemon.containers = [CADDY];
@@ -72,8 +72,6 @@ describe('install --infra', () => {
                 profiles: settings().COMPOSE_PROFILES,
                 mode: settings().SITE_MODE,
                 project: settings().COMPOSE_PROJECT_NAME,
-                network: settings().INGRESS_NETWORK,
-                external: settings().INGRESS_EXTERNAL,
                 http: settings().HTTP_PORT,
                 url: settings().URL,
             },
@@ -81,8 +79,6 @@ describe('install --infra', () => {
                 profiles: 'infra',
                 mode: 'infra',
                 project: 'ghost-infra',
-                network: 'ghost-ingress',
-                external: 'true',
                 http: '80',
                 url: undefined,
             },
@@ -90,20 +86,21 @@ describe('install --infra', () => {
         // Caddy's files, and nothing of a site's: no Ghost or MySQL.
         assert.deepEqual(files(), [
             '.env',
-            '.env.example',
             '.ghost-docker.json',
             'caddy',
-            'compose.ipv6.yml',
             'compose.yml',
             'ghost-docker',
         ]);
+        // Its own compose.yml and Caddyfile, which name no site.
+        assert.match(readFileSync(join(h.dir, 'compose.yml'), 'utf8'), /profiles: \[infra\]/);
+        assert.match(readFileSync(join(h.dir, 'caddy', 'Caddyfile'), 'utf8'), /on_demand/);
         const metadata = JSON.parse(readFileSync(join(h.dir, '.ghost-docker.json'), 'utf8'));
         assert.equal(metadata.mode, 'infra');
         assert.equal(metadata.ghost, null);
         assert.deepEqual(metadata.site, { project: 'ghost-infra', dir: h.dir });
         assert.ok(metadata.payload['caddy/Caddyfile'] && metadata.payload['ghost-docker']);
         assert.ok(!Object.keys(metadata.payload).some((file) => file.startsWith('mysql-init/')));
-        assert.ok(existsSync(join(h.dir, 'caddy', 'sites')));
+        assert.ok(!existsSync(join(h.dir, 'caddy', 'sites')), 'it holds no site\u2019s routes');
         assert.ok(compose.some((args) => args[0] === 'up'));
         assert.match(result.stdout, /The shared Caddy is installed/);
     });
@@ -143,6 +140,15 @@ describe('install --infra', () => {
         );
     });
 
+    test('--email is its ACME account, for every site behind it', async () => {
+        const result = await h.run('install', '--infra', '--email', 'me@example.com', '--no-start');
+        assert.equal(result.code, 0, result.stderr);
+        assert.match(
+            readFileSync(join(h.dir, 'caddy', 'global', 'acme.caddy'), 'utf8'),
+            /^email me@example\.com$/m,
+        );
+    });
+
     test('it is Caddy, so it takes no --no-caddy', async () => {
         const result = await h.run('install', '--infra', '--no-caddy');
         assert.equal(result.code, 2);
@@ -159,7 +165,7 @@ describe('install --infra', () => {
     });
 
     test('a network another installation created meanwhile is not removed', async () => {
-        shared.raced.network = true;
+        shared.raced = true;
         const result = await h.run('install', '--infra');
         assert.equal(result.code, 1);
         assert.equal(shared.exists, true);
@@ -170,6 +176,8 @@ describe('install --infra', () => {
 describe('self-update of the shared Caddy', () => {
     const FIRST = `sha256:${'2'.repeat(64)}`;
     const SECOND = `sha256:${'3'.repeat(64)}`;
+    /** A file of the shared Caddy's own stack that the next release changes. */
+    const FILE = join('caddy', 'custom', 'README.md');
     let manager: string;
     let up: () => ReturnType<typeof ok>;
     const release = (version: string) =>
@@ -179,11 +187,10 @@ describe('self-update of the shared Caddy', () => {
     beforeEach(async () => {
         shared.exists = false;
         h.daemon.containers = [];
-        const stack = h.env.GD_STACK_DIR!;
-        h.env.GD_VERSION_FILE = `${stack}-version.json`;
+        h.env.GD_VERSION_FILE = `${h.env.GD_STACK_DIR!}-version.json`;
         manager = FIRST;
         const images = imageApi({ manager: () => manager });
-        const caddy = sharedApi(shared);
+        const caddy = sharedApi(shared, () => h.daemon.containers ?? []);
         h.daemon.api = (request) => images(request) ?? caddy(request);
         up = () => ok('');
         ps = () =>
@@ -209,16 +216,13 @@ describe('self-update of the shared Caddy', () => {
         // The next release: a new image, with a changed snippet.
         release('v0.1.0-beta.2');
         manager = SECOND;
-        writeFileSync(join(stack, 'caddy', 'snippets', 'Logging'), '# changed in beta.2\n');
+        writeFileSync(join(infraStackDir(h.env), FILE), '# changed in beta.2\n');
     });
 
     test('moves its files and launcher to the release, and recreates Caddy, with no backup', async () => {
         const result = await h.run('self-update');
         assert.equal(result.code, 0, result.stderr);
-        assert.equal(
-            readFileSync(join(h.dir, 'caddy', 'snippets', 'Logging'), 'utf8'),
-            '# changed in beta.2\n',
-        );
+        assert.equal(readFileSync(join(h.dir, FILE), 'utf8'), '# changed in beta.2\n');
         assert.match(
             readFileSync(join(h.dir, 'ghost-docker'), 'utf8'),
             new RegExp(`GD_PINNED_IMAGE="${SECOND}"`),
@@ -231,20 +235,9 @@ describe('self-update of the shared Caddy', () => {
             compose.map((args) => args[0]),
             ['pull', 'config', 'up', 'exec', 'ps'],
         );
-        // Serialized with the sites' route changes.
         assert.deepEqual(
             compose.find((args) => args[0] === 'exec'),
-            [
-                'exec',
-                '-T',
-                'caddy',
-                'flock',
-                '/etc/caddy/sites',
-                'caddy',
-                'reload',
-                '--config',
-                '/etc/caddy/Caddyfile',
-            ],
+            ['exec', '-T', 'caddy', 'caddy', 'reload', '--config', '/etc/caddy/Caddyfile'],
         );
         assert.ok(!existsSync(join(h.dir, 'backups')));
         assert.ok(!existsSync(join(h.dir, '.ghost-docker-update')));
@@ -256,34 +249,31 @@ describe('self-update of the shared Caddy', () => {
     });
 
     test('--check says what it would change, and changes nothing', async () => {
-        const before = readFileSync(join(h.dir, 'caddy', 'snippets', 'Logging'), 'utf8');
+        const before = readFileSync(join(h.dir, FILE), 'utf8');
         const result = await h.run('self-update', '--check');
         assert.equal(result.code, 0, result.stderr);
         assert.match(result.stdout, /An update is available\. Caddy restarts with it\./);
-        assert.match(result.stdout, /caddy\/snippets\/Logging: replaced/);
-        assert.equal(readFileSync(join(h.dir, 'caddy', 'snippets', 'Logging'), 'utf8'), before);
+        assert.match(result.stdout, /caddy\/custom\/README\.md: replaced/);
+        assert.equal(readFileSync(join(h.dir, FILE), 'utf8'), before);
         assert.deepEqual(compose, []);
     });
 
     test("an edited file is kept, with the release's beside it", async () => {
-        writeFileSync(join(h.dir, 'caddy', 'snippets', 'Logging'), '# mine\n');
+        writeFileSync(join(h.dir, FILE), '# mine\n');
         const result = await h.run('self-update');
         assert.equal(result.code, 0, result.stderr);
-        assert.equal(readFileSync(join(h.dir, 'caddy', 'snippets', 'Logging'), 'utf8'), '# mine\n');
-        assert.equal(
-            readFileSync(join(h.dir, 'caddy', 'snippets', 'Logging.new'), 'utf8'),
-            '# changed in beta.2\n',
-        );
+        assert.equal(readFileSync(join(h.dir, FILE), 'utf8'), '# mine\n');
+        assert.equal(readFileSync(join(h.dir, `${FILE}.new`), 'utf8'), '# changed in beta.2\n');
     });
 
     test('a Caddy that does not become healthy is put back on the files it ran', async () => {
-        const before = readFileSync(join(h.dir, 'caddy', 'snippets', 'Logging'), 'utf8');
+        const before = readFileSync(join(h.dir, FILE), 'utf8');
         let ups = 0;
         up = () => (ups++ === 0 ? failed(1, 'container caddy is unhealthy') : ok(''));
         const result = await h.run('self-update');
         assert.equal(result.code, 1);
         assert.match(result.stderr, /is back on v0\.1\.0-beta\.1, and running/);
-        assert.equal(readFileSync(join(h.dir, 'caddy', 'snippets', 'Logging'), 'utf8'), before);
+        assert.equal(readFileSync(join(h.dir, FILE), 'utf8'), before);
         assert.match(
             readFileSync(join(h.dir, 'ghost-docker'), 'utf8'),
             new RegExp(`GD_PINNED_IMAGE="${FIRST}"`),
@@ -295,7 +285,7 @@ describe('self-update of the shared Caddy', () => {
     });
 
     test('a configuration Caddy will not reload is put back, and the old one loaded again', async () => {
-        const before = readFileSync(join(h.dir, 'caddy', 'snippets', 'Logging'), 'utf8');
+        const before = readFileSync(join(h.dir, FILE), 'utf8');
         let reloads = 0;
         h.daemon.composeRun = (args) => {
             compose.push(args);
@@ -311,12 +301,12 @@ describe('self-update of the shared Caddy', () => {
         assert.equal(result.code, 1);
         assert.match(result.stderr, /did not load its configuration[\s\S]*unknown directive/);
         assert.match(result.stderr, /is back on v0\.1\.0-beta\.1, and running/);
-        assert.equal(readFileSync(join(h.dir, 'caddy', 'snippets', 'Logging'), 'utf8'), before);
+        assert.equal(readFileSync(join(h.dir, FILE), 'utf8'), before);
         assert.equal(reloads, 2);
     });
 
     test('images it cannot pull refuse the update before any file is written', async () => {
-        const before = readFileSync(join(h.dir, 'caddy', 'snippets', 'Logging'), 'utf8');
+        const before = readFileSync(join(h.dir, FILE), 'utf8');
         h.daemon.composeRun = (args) => {
             compose.push(args);
             return args[0] === 'pull' ? failed(1, 'manifest unknown') : ok('');
@@ -324,7 +314,7 @@ describe('self-update of the shared Caddy', () => {
         const result = await h.run('self-update');
         assert.equal(result.code, 1);
         assert.match(result.stderr, /could not be pulled[\s\S]*Nothing has been changed/);
-        assert.equal(readFileSync(join(h.dir, 'caddy', 'snippets', 'Logging'), 'utf8'), before);
+        assert.equal(readFileSync(join(h.dir, FILE), 'utf8'), before);
         assert.deepEqual(
             compose.map((args) => args[0]),
             ['pull'],
@@ -332,56 +322,21 @@ describe('self-update of the shared Caddy', () => {
         assert.equal(metadata().stack.version, 'v0.1.0-beta.1');
     });
 
-    test("a failure before Caddy restarts reloads the old files, which a site's reload may have replaced", async () => {
-        const before = readFileSync(join(h.dir, 'caddy', 'snippets', 'Logging'), 'utf8');
-        let live = before;
+    test('a release that does not validate is put back, with Caddy never restarted', async () => {
+        const before = readFileSync(join(h.dir, FILE), 'utf8');
         h.daemon.composeRun = (args) => {
             compose.push(args);
-            switch (args[0]) {
-                case 'config':
-                    // A site installs meanwhile, and its reload loads the
-                    // release's files; then the release does not validate.
-                    live = readFileSync(join(h.dir, 'caddy', 'snippets', 'Logging'), 'utf8');
-                    return failed(1, 'services.caddy: invalid');
-                case 'exec':
-                    live = readFileSync(join(h.dir, 'caddy', 'snippets', 'Logging'), 'utf8');
-                    return ok('');
-                case 'ps':
-                    return ok(ps());
-                default:
-                    return ok('');
-            }
+            return args[0] === 'config' ? failed(1, 'services.caddy: invalid') : ok('');
         };
         const result = await h.run('self-update');
         assert.equal(result.code, 1);
-        assert.match(
-            result.stderr,
-            /back on v0\.1\.0-beta\.1, with its configuration loaded again/,
+        assert.match(result.stderr, /back on v0\.1\.0-beta\.1, which it never stopped running/);
+        assert.equal(readFileSync(join(h.dir, FILE), 'utf8'), before);
+        assert.deepEqual(
+            compose.map((args) => args[0]),
+            ['pull', 'config'],
         );
-        assert.equal(live, before);
-        assert.equal(compose.filter((args) => args[0] === 'up').length, 0);
-        assert.deepEqual(compose.at(-1)!.slice(0, 5), [
-            'exec',
-            '-T',
-            'caddy',
-            'flock',
-            '/etc/caddy/sites',
-        ]);
         assert.ok(!existsSync(join(h.dir, '.ghost-docker-update')));
-    });
-
-    test('a Caddy that will not reload the old files is left for the operator', async () => {
-        h.daemon.composeRun = (args) => {
-            compose.push(args);
-            if (args[0] === 'config') {
-                return failed(1, 'services.caddy: invalid');
-            }
-            return args[0] === 'exec' ? failed(1, 'container caddy is not running') : ok('');
-        };
-        const result = await h.run('self-update');
-        assert.equal(result.code, 1);
-        assert.match(result.stderr, /Caddy did not load them[\s\S]*not running/);
-        assert.ok(existsSync(join(h.dir, '.ghost-docker-update', 'files')));
     });
 
     test('a Caddy that will not start again either is left for the operator, with the files kept', async () => {
@@ -438,7 +393,7 @@ describe('self-update of the shared Caddy', () => {
                 return SECOND;
             },
         });
-        const caddy = sharedApi(shared);
+        const caddy = sharedApi(shared, () => h.daemon.containers ?? []);
         h.daemon.api = (request) => images(request) ?? caddy(request);
         const result = await h.run('self-update');
         assert.equal(result.code, 1);
@@ -456,11 +411,13 @@ describe('self-update of the shared Caddy', () => {
 });
 
 describe('a production install on a server with the shared Caddy', () => {
-    test('joins it: no Caddy of its own, its routes in the shared Caddy, loaded', async () => {
+    test('joins it: its own Caddy behind the shared one, its routes in its own directory', async () => {
         const result = await h.run(
             'install',
             '--domain',
             'example.com',
+            '--admin-domain',
+            'admin.example.com',
             '--with',
             'activitypub',
             '--no-start',
@@ -469,126 +426,88 @@ describe('a production install on a server with the shared Caddy', () => {
         const values = settings();
         assert.equal(values.COMPOSE_PROFILES, 'shared-caddy,activitypub');
         assert.equal(values.SITE_MODE, 'production');
-        assert.equal(values.INGRESS_NETWORK, 'ghost-ingress');
-        assert.equal(values.INGRESS_EXTERNAL, 'true');
+        // The names its Caddy answers to on the shared Caddy's network.
+        assert.equal(values.INGRESS_HOST, 'example.com');
+        assert.equal(values.INGRESS_ADMIN_HOST, 'admin.example.com');
+        // 80 and 443 are the shared Caddy's.
         assert.equal(values.HTTP_PORT, undefined);
-        assert.ok(!existsSync(join(h.dir, 'caddy')), 'a site behind it has no caddy/ of its own');
-        const routes = shared.sites.get('ghost-example-com.caddy')!;
-        assert.match(routes, /^example\.com \{$/m);
+        const routes = readFileSync(join(h.dir, 'caddy', 'sites', 'site.caddy'), 'utf8');
+        // Plain HTTP: the shared Caddy holds the certificates.
+        assert.match(routes, /^http:\/\/example\.com, http:\/\/admin\.example\.com \{$/m);
+        assert.doesNotMatch(routes, /^\s*tls /m);
         assert.match(routes, /reverse_proxy ghost-ghost-example-com:2368/);
         assert.match(routes, /ActivityPub activitypub-ghost-example-com:8080/);
-        // Written as whoever owns caddy/sites/, then validated, then loaded.
-        const commands = shared.execs.map(
-            ({ cmd, user }) => `${cmd[0]} ${cmd[1]}${user ? ` as ${user}` : ''}`,
+        assert.match(routes, /docker compose exec caddy-internal caddy reload/);
+        // Without this Ghost never sees https, and redirects for ever.
+        assert.match(
+            readFileSync(join(h.dir, 'caddy', 'global', 'shared-caddy.caddy'), 'utf8'),
+            /trusted_proxies static private_ranges/,
         );
-        assert.deepEqual(commands.slice(-4), [
-            'stat -c',
-            'sh -c as 1000:1000',
-            'caddy validate',
-            'flock /etc/caddy/sites',
-        ]);
-        assert.ok(shared.hosts.has('example.com'));
         const metadata = JSON.parse(readFileSync(join(h.dir, '.ghost-docker.json'), 'utf8'));
         assert.equal(metadata.mode, 'production');
-        assert.ok(!Object.keys(metadata.payload).some((file) => file.startsWith('caddy/')));
-        assert.match(
-            result.stdout,
-            /Routes +\/srv\/caddy\/caddy\/sites\/ghost-example-com\.caddy, served by the shared Caddy/,
-        );
+        assert.ok(metadata.payload['caddy/Caddyfile']);
+        assert.ok(!Object.keys(metadata.payload).some((file) => file.startsWith('infra/')));
+        assert.match(result.stdout, /Ingress +the shared Caddy in \/srv\/caddy/);
     });
 
-    test('80 and 443 are the shared Caddy’s, and not asked for', async () => {
+    test('a site without an admin domain has one name', async () => {
         const result = await h.run('install', '--domain', 'example.com', '--no-start');
         assert.equal(result.code, 0, result.stderr);
+        assert.equal(settings().INGRESS_HOST, 'example.com');
+        assert.equal(settings().INGRESS_ADMIN_HOST, undefined);
     });
 
-    test('a domain it already serves is refused before anything is written', async () => {
-        shared.hosts.add('www.example.com');
+    test('a domain another site behind it answers to is refused before anything is written', async () => {
+        h.daemon.containers = [
+            CADDY,
+            siteCaddy('ghost-other-com', ['other.com', 'www.example.com']),
+        ];
         const result = await h.run(
             'install',
             '--domain',
             'blog.example.com',
             '--admin-domain',
-            'www.example.com',
+            'WWW.example.com',
             '--no-start',
         );
         assert.equal(result.code, 1);
-        assert.match(result.stderr, /already serves www\.example\.com/);
-        assert.deepEqual(files(), []);
-        assert.equal(shared.sites.size, 0);
-    });
-
-    test('a project that already has routes is refused before anything is written', async () => {
-        shared.sites.set('ghost-example-com.caddy', 'routes of another directory');
-        const result = await h.run('install', '--domain', 'example.com', '--no-start');
-        assert.equal(result.code, 1);
         assert.match(
             result.stderr,
-            /ghost-example-com\.caddy already exists: the project ghost-example-com already has routes/,
-        );
-        assert.match(result.stderr, /--name/);
-        assert.deepEqual(files(), []);
-        assert.equal(shared.sites.get('ghost-example-com.caddy'), 'routes of another directory');
-    });
-
-    test('routes another installation wrote meanwhile are refused, and left alone', async () => {
-        shared.raced.routes = 'routes of another directory';
-        const result = await h.run('install', '--domain', 'example.com', '--no-start');
-        assert.equal(result.code, 1);
-        assert.match(result.stderr, /could not be written to the shared Caddy/);
-        assert.equal(shared.sites.get('ghost-example-com.caddy'), 'routes of another directory');
-        assert.deepEqual(files(), []);
-    });
-
-    test('routes written with no result reported are still undone, by their marker', async () => {
-        shared.lost = true;
-        const result = await h.run('install', '--domain', 'example.com', '--no-start');
-        assert.equal(result.code, 1);
-        assert.match(result.stderr, /could not be written to the shared Caddy/);
-        assert.equal(shared.sites.size, 0);
-        assert.deepEqual(files(), []);
-    });
-
-    test("another's routes are left alone when a write's result is unknown", async () => {
-        shared.lost = true;
-        shared.raced.routes = 'routes of another directory';
-        const result = await h.run('install', '--domain', 'example.com', '--no-start');
-        assert.equal(result.code, 1);
-        assert.equal(shared.sites.get('ghost-example-com.caddy'), 'routes of another directory');
-    });
-
-    test('a stopped shared Caddy is refused, saying how to start it', async () => {
-        h.daemon.containers = [{ ...CADDY, State: 'exited' }];
-        const result = await h.run('install', '--domain', 'example.com', '--no-start');
-        assert.equal(result.code, 1);
-        assert.match(
-            result.stderr,
-            /the shared Caddy in \/srv\/caddy is not running[\s\S]*cd \/srv\/caddy && docker compose up -d/,
+            /www\.example\.com is already served behind the shared Caddy, by the site ghost-other-com\n {2}in \/srv\/ghost-other-com/,
         );
         assert.deepEqual(files(), []);
     });
 
-    test('routes Caddy refuses are removed with everything else the installation created', async () => {
-        shared.refuse = 'Error: adapting config using caddyfile: ambiguous site definition';
-        // Removed once, by addRoutes: the file is then not this install's to undo.
-        const removals = () => shared.execs.filter(({ cmd }) => cmd[0] === 'rm').length;
+    test('a stopped site still holds its domains', async () => {
+        h.daemon.containers = [CADDY, siteCaddy('ghost-other-com', ['example.com'], 'exited')];
         const result = await h.run('install', '--domain', 'example.com', '--no-start');
         assert.equal(result.code, 1);
+        assert.match(result.stderr, /example\.com is already served behind the shared Caddy/);
+        assert.deepEqual(files(), []);
+    });
+
+    test('--email is the shared Caddy’s to set', async () => {
+        const result = await h.run(
+            'install',
+            '--domain',
+            'example.com',
+            '--email',
+            'me@example.com',
+            '--no-start',
+        );
+        assert.equal(result.code, 2);
         assert.match(
             result.stderr,
-            /does not accept its configuration[\s\S]*ambiguous site definition/,
+            /--email is the ACME account[\s\S]*the shared Caddy in \/srv\/caddy/,
         );
-        assert.equal(shared.sites.size, 0);
         assert.deepEqual(files(), []);
-        assert.equal(removals(), 1);
     });
 
     test('a local site never joins it', async () => {
         const result = await h.run('install', '--local', '--no-start');
         assert.equal(result.code, 0, result.stderr);
         assert.equal(settings().COMPOSE_PROFILES, 'local');
-        assert.equal(settings().INGRESS_NETWORK, undefined);
-        assert.deepEqual(shared.execs, []);
+        assert.equal(settings().INGRESS_HOST, undefined);
     });
 
     test('a site behind your own proxy never joins it', async () => {
@@ -601,21 +520,22 @@ describe('a production install on a server with the shared Caddy', () => {
         );
         assert.equal(result.code, 0, result.stderr);
         assert.equal(settings().COMPOSE_PROFILES, 'no-caddy');
-        assert.equal(settings().INGRESS_NETWORK, undefined);
-        assert.deepEqual(shared.execs, []);
-        assert.equal(shared.sites.size, 0);
+        assert.equal(settings().INGRESS_HOST, undefined);
     });
 });
 
 describe('a server without one', () => {
-    test('a production site gets a Caddy and a network of its own, as before', async () => {
+    test('a production site gets a Caddy of its own on 80 and 443, as before', async () => {
         shared.exists = false;
         h.daemon.containers = [];
         const result = await h.run('install', '--domain', 'example.com', '--no-start');
         assert.equal(result.code, 0, result.stderr);
         assert.equal(settings().COMPOSE_PROFILES, 'production');
-        assert.equal(settings().INGRESS_NETWORK, undefined);
-        assert.ok(existsSync(join(h.dir, 'caddy', 'sites', 'site.caddy')));
+        assert.equal(settings().INGRESS_HOST, undefined);
+        assert.equal(settings().HTTP_PORT, '80');
+        const routes = readFileSync(join(h.dir, 'caddy', 'sites', 'site.caddy'), 'utf8');
+        assert.match(routes, /^example\.com \{$/m);
+        assert.ok(!existsSync(join(h.dir, 'caddy', 'global', 'shared-caddy.caddy')));
     });
 });
 
@@ -632,68 +552,10 @@ const sharedCaddyEnv = (project = 'ghost-example-com') =>
             ['GHOST_VERSION', '6-next-alpine'],
             ['DATABASE_PASSWORD', 'a'],
             ['DATABASE_ROOT_PASSWORD', 'b'],
-            ['INGRESS_NETWORK', 'ghost-ingress'],
-            ['INGRESS_EXTERNAL', 'true'],
+            ['INGRESS_HOST', 'example.com'],
         ]),
         { mode: 0o600 },
     );
-
-describe('remove', () => {
-    test("a site's routes are removed and the shared Caddy reloaded, then the site is taken down", async () => {
-        sharedCaddyEnv();
-        shared.sites.set('ghost-example-com.caddy', 'example.com {\n}\n');
-        shared.sites.set('ghost-other-com.caddy', 'other.com {\n}\n');
-        const result = await h.run('remove', '--yes');
-        assert.equal(result.code, 0, result.stderr);
-        assert.deepEqual([...shared.sites.keys()], ['ghost-other-com.caddy']);
-        assert.deepEqual(shared.execs.map(({ cmd }) => cmd[0]).slice(-2), ['rm', 'flock']);
-        assert.ok(compose.some((args) => args[0] === 'down' && !args.includes('--volumes')));
-        assert.ok(existsSync(join(h.dir, '.env')), 'the directory and its data stay');
-        assert.match(result.stdout, /still holds its configuration, data and backups/);
-    });
-
-    test('a server whose shared Caddy is gone is refused, as its routes cannot be removed', async () => {
-        sharedCaddyEnv();
-        shared.exists = false;
-        const result = await h.run('remove', '--yes');
-        assert.equal(result.code, 1);
-        assert.match(result.stderr, /this server has none \(no ghost-ingress network\)/);
-        assert.ok(!compose.some((args) => args[0] === 'down'));
-    });
-
-    test('a failed docker compose down says the routes are already gone', async () => {
-        sharedCaddyEnv();
-        shared.sites.set('ghost-example-com.caddy', 'example.com {\n}\n');
-        h.daemon.composeRun = (args) => (args[0] === 'down' ? failed(1, 'daemon gone') : ok(''));
-        const result = await h.run('remove', '--yes');
-        assert.equal(result.code, 1);
-        assert.match(result.stderr, /Its routes are already gone from the shared Caddy/);
-        assert.equal(shared.sites.size, 0);
-    });
-
-    test('it is asked, or --yes says so', async () => {
-        sharedCaddyEnv();
-        shared.sites.set('ghost-example-com.caddy', 'x');
-        const result = await h.run('remove');
-        assert.equal(result.code, 2);
-        assert.match(result.stderr, /Run it again with --yes/);
-        assert.equal(shared.sites.size, 1);
-        assert.ok(!compose.some((args) => args[0] === 'down'));
-    });
-
-    test('the shared Caddy itself is not a site', async () => {
-        writeFileSync(
-            join(h.dir, '.env'),
-            env.serializeAll([
-                ['COMPOSE_PROFILES', 'infra'],
-                ['SITE_MODE', 'infra'],
-            ]),
-        );
-        const result = await h.run('remove', '--yes');
-        assert.equal(result.code, 1);
-        assert.match(result.stderr, /holds the shared Caddy, not a site/);
-    });
-});
 
 describe('verification', () => {
     const answer = {
@@ -708,12 +570,16 @@ describe('verification', () => {
             untrusted: null,
         },
     };
+    const running = (...services: string[]) =>
+        services
+            .map((Service) =>
+                JSON.stringify({ ID: Service, Service, State: 'running', Health: 'healthy' }),
+            )
+            .join('\n');
 
-    test("a site behind it is asked for through the shared Caddy, whose routes file is this site's", async () => {
+    test('a site behind it is asked for through the shared Caddy, and its own Caddy is checked', async () => {
         sharedCaddyEnv();
-        shared.sites.set('ghost-example-com.caddy', 'example.com {\n}\n');
-        ps = () =>
-            JSON.stringify({ ID: 'g', Service: 'ghost', State: 'running', Health: 'healthy' });
+        ps = () => running('ghost', 'caddy-internal');
         h.daemon.https = ({ host, servername }) => {
             assert.equal(host, 'caddy-ghost-example-com');
             assert.equal(servername, 'example.com');
@@ -721,9 +587,8 @@ describe('verification', () => {
         };
         const checks = await verifyIngress(h.io(), siteFacts(h.dir, readSettings(h.dir)!));
         const by = Object.fromEntries(checks.map((check) => [check.label, check]));
+        assert.equal(by.caddy?.status, 'ok', by.caddy?.detail ?? '');
         assert.equal(by['shared caddy']?.status, 'ok');
-        assert.equal(by.routes?.status, 'ok');
-        assert.match(by.routes!.detail, /\/srv\/caddy\/caddy\/sites\/ghost-example-com\.caddy/);
         assert.equal(by.https?.status, 'ok', by.https?.detail ?? '');
         assert.match(
             by['published ports']!.detail,
@@ -731,16 +596,12 @@ describe('verification', () => {
         );
     });
 
-    test('routes that are gone, or a shared Caddy that is gone, are errors', async () => {
+    test('its own Caddy stopped, or a shared Caddy that is gone, are errors', async () => {
         sharedCaddyEnv();
-        ps = () =>
-            JSON.stringify({ ID: 'g', Service: 'ghost', State: 'running', Health: 'healthy' });
+        ps = () => running('ghost');
         h.daemon.https = () => answer;
         let checks = await verifyIngress(h.io(), siteFacts(h.dir, readSettings(h.dir)!));
-        assert.match(
-            checks.find((check) => check.label === 'routes')!.detail,
-            /ghost-example-com\.caddy does not exist/,
-        );
+        assert.equal(checks.find((check) => check.label === 'caddy')!.status, 'error');
         shared.exists = false;
         checks = await verifyIngress(h.io(), siteFacts(h.dir, readSettings(h.dir)!));
         const missing = checks.find((check) => check.label === 'shared caddy')!;
@@ -762,10 +623,8 @@ describe('list', () => {
                     'com.docker.compose.project': 'ghost-example-com',
                 },
                 Ports: [],
-                NetworkSettings: {
-                    Networks: { 'ghost-example-com_ghost_network': {}, 'ghost-ingress': {} },
-                },
             },
+            siteCaddy('ghost-example-com', ['example.com']),
             {
                 Id: 's',
                 Names: ['/ghost-solo-com-ghost-1'],
@@ -775,7 +634,6 @@ describe('list', () => {
                     'com.docker.compose.project': 'ghost-solo-com',
                 },
                 Ports: [],
-                NetworkSettings: { Networks: { 'ghost-solo-com_ingress': {} } },
             },
         ];
         h.daemon.composeRun = (args) =>
@@ -800,7 +658,7 @@ describe('list', () => {
 });
 
 describe('config validate', () => {
-    test("the shared Caddy's .env needs no Ghost, but its network", async () => {
+    test("the shared Caddy's .env needs no Ghost", async () => {
         writeFileSync(
             join(h.dir, '.env'),
             env.serializeAll([
@@ -808,8 +666,6 @@ describe('config validate', () => {
                 ['SITE_MODE', 'infra'],
                 ['COMPOSE_PROJECT_NAME', 'ghost-infra'],
                 ['PROJECT_DIR', h.dir],
-                ['INGRESS_NETWORK', 'ghost-ingress'],
-                ['INGRESS_EXTERNAL', 'true'],
             ]),
             { mode: 0o600 },
         );
@@ -823,7 +679,6 @@ describe('config validate', () => {
                 ['COMPOSE_PROFILES', 'infra,activitypub'],
                 ['SITE_MODE', 'infra'],
                 ['COMPOSE_PROJECT_NAME', 'ghost-infra'],
-                ['PROJECT_DIR', h.dir],
             ]),
             { mode: 0o600 },
         );
@@ -832,51 +687,44 @@ describe('config validate', () => {
         assert.match(invalid.stdout + invalid.stderr, /runs Caddy alone: remove activitypub/);
         assert.match(
             invalid.stdout + invalid.stderr,
-            /INGRESS_NETWORK is required for the shared Caddy/,
+            /PROJECT_DIR is required for the shared Caddy/,
         );
-        assert.match(invalid.stdout + invalid.stderr, /INGRESS_EXTERNAL must be true/);
     });
 
-    test('a site behind it is a production site, and must be on the shared network', async () => {
+    test('a site behind it is a production site, named on the shared network by its URLs', async () => {
         sharedCaddyEnv();
         const valid = await h.run('config', 'validate');
         assert.equal(valid.code, 0, valid.stdout + valid.stderr);
         assert.match(valid.stdout, /valid for a production site/);
 
         const values = settings();
-        delete values.INGRESS_EXTERNAL;
-        writeFileSync(join(h.dir, '.env'), env.serializeAll(Object.entries(values)), {
-            mode: 0o600,
-        });
-        const invalid = await h.run('config', 'validate');
-        assert.equal(invalid.code, 1);
-        assert.match(invalid.stdout + invalid.stderr, /INGRESS_EXTERNAL must be true/);
-
-        writeFileSync(
-            join(h.dir, '.env'),
-            env.serializeAll(
-                Object.entries({ ...values, INGRESS_EXTERNAL: 'true', INGRESS_NETWORK: 'other' }),
-            ),
-            { mode: 0o600 },
-        );
-        const elsewhere = await h.run('config', 'validate');
-        assert.equal(elsewhere.code, 1);
+        const write = (changed: Record<string, string>) =>
+            writeFileSync(join(h.dir, '.env'), env.serializeAll(Object.entries(changed)), {
+                mode: 0o600,
+            });
+        // The URL moved, and the name did not.
+        write({ ...values, URL: 'https://moved.example.com' });
+        const moved = await h.run('config', 'validate');
+        assert.equal(moved.code, 1);
         assert.match(
-            elsewhere.stdout + elsewhere.stderr,
-            /INGRESS_NETWORK must be ghost-ingress, the shared Caddy's network: got other/,
+            moved.stdout + moved.stderr,
+            /INGRESS_HOST must be moved\.example\.com, the host of URL[\s\S]*got example\.com/,
         );
-    });
-
-    test('a site needs its database passwords, which compose.yml no longer guards', async () => {
-        sharedCaddyEnv();
-        const values = settings();
-        delete values.DATABASE_ROOT_PASSWORD;
-        writeFileSync(join(h.dir, '.env'), env.serializeAll(Object.entries(values)), {
-            mode: 0o600,
+        // An admin domain needs its name too.
+        write({ ...values, ADMIN_URL: 'https://admin.example.com' });
+        const admin = await h.run('config', 'validate');
+        assert.equal(admin.code, 1);
+        assert.match(
+            admin.stdout + admin.stderr,
+            /INGRESS_ADMIN_HOST must be admin\.example\.com, the host of ADMIN_URL/,
+        );
+        write({
+            ...values,
+            ADMIN_URL: 'https://admin.example.com',
+            INGRESS_ADMIN_HOST: 'admin.example.com',
         });
-        const result = await h.run('config', 'validate');
-        assert.equal(result.code, 1);
-        assert.match(result.stdout + result.stderr, /DATABASE_ROOT_PASSWORD is required/);
+        const both = await h.run('config', 'validate');
+        assert.equal(both.code, 0, both.stdout + both.stderr);
     });
 });
 
@@ -896,14 +744,18 @@ describe('the pieces', () => {
         const tops = (layout: Parameters<typeof payloadFiles>[1]) => [
             ...new Set(payloadFiles(stack, layout).map((file) => file.split('/')[0])),
         ];
-        assert.deepEqual(tops('infra'), [
-            '.env.example',
-            'caddy',
-            'compose.ipv6.yml',
-            'compose.yml',
-        ]);
-        assert.ok(!tops('shared-caddy').includes('caddy'));
-        assert.ok(tops('shared-caddy').includes('tinybird'));
+        // A site's own Caddy stays, behind the shared one; the shared Caddy's
+        // stack is its own, and no part of a site's.
+        assert.deepEqual(tops('shared-caddy'), tops('production'));
         assert.ok(tops('production').includes('caddy'));
+        assert.ok(!tops('production').includes('infra'));
+        assert.deepEqual(
+            [
+                ...new Set(
+                    payloadFiles(infraStackDir(h.env), 'infra').map((file) => file.split('/')[0]),
+                ),
+            ],
+            ['caddy', 'compose.yml'],
+        );
     });
 });

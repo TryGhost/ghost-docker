@@ -1,0 +1,49 @@
+# The shared Caddy: ports 80 and 443 and the certificates of every production
+# site on this server. This file is tracked and should not be edited.
+#
+# It names no site. A request for example.com goes to whichever container
+# answers to example.com.ghost.internal on the network ghost-ingress: that
+# site's own Caddy, which holds its routes (caddy/sites/site.caddy in the
+# site's directory). Installing, changing or removing a site changes nothing
+# here, and needs no reload.
+#
+# Add global options (the ACME account's email, a DNS provider, ...) as .caddy
+# files in caddy/global/, and sites of your own as .caddy files in
+# caddy/custom/; a site named there is served by its own block, not passed on.
+# After changing any of them:
+#
+#   docker compose exec caddy caddy reload --config /etc/caddy/Caddyfile
+
+{
+	# A certificate is obtained when a name is first asked for, and only for
+	# a name a site answers to (below).
+	on_demand_tls {
+		ask http://127.0.0.1:2020/
+	}
+
+	import /etc/caddy/global/*.caddy
+}
+
+# Asked by Caddy itself before it obtains a certificate for ?domain=: allowed
+# only when a site's Caddy is on the network under that name.
+http://127.0.0.1:2020 {
+	bind 127.0.0.1
+
+	reverse_proxy {query.domain}.ghost.internal:80 {
+		handle_response {
+			respond 200
+		}
+	}
+}
+
+import /etc/caddy/custom/*.caddy
+
+# Every other name. `.ghost.internal` resolves on ghost-ingress only, so a
+# name no site has is answered 502 and never passed to another host.
+https:// {
+	tls {
+		on_demand
+	}
+
+	reverse_proxy {host}.ghost.internal:80
+}

@@ -57,10 +57,16 @@ export type SiteMode = (typeof SITE_MODES)[number];
  */
 export const NO_CADDY_PROFILE = 'no-caddy';
 /**
- * A production site behind the shared Caddy (shared.ts): Ghost and MySQL of
- * its own, its routes in the shared Caddy's directory. Its mode is production.
+ * A production site behind the shared Caddy (shared.ts): everything a
+ * production site has, its own Caddy included, which publishes no port and
+ * serves plain HTTP to the shared one. Its mode is production.
  */
 export const SHARED_CADDY_PROFILE = 'shared-caddy';
+/** A site's own Caddy behind the shared one, in compose.yml. */
+export const INTERNAL_CADDY = 'caddy-internal';
+/** The service that is a site's own Caddy, or null for a site without one. */
+export const caddyServiceOf = (layout: Layout): string | null =>
+    layout === 'production' ? 'caddy' : layout === SHARED_CADDY_PROFILE ? INTERNAL_CADDY : null;
 /** The shared Caddy's own directory: Caddy alone, and no site. */
 export const INFRA_PROFILE = 'infra';
 
@@ -200,8 +206,6 @@ export function generatedSettings(input: {
     readonly mailpitPort: number | null;
     /** Caddy's, written for a production site with a Caddy of its own. */
     readonly ports: { readonly http: string; readonly https: string };
-    /** The shared Caddy's network, for a site behind it; null for one with its own. */
-    readonly ingress: string | null;
     readonly database: {
         readonly user: string;
         readonly password: string;
@@ -228,7 +232,9 @@ export function generatedSettings(input: {
         ...(input.mailpitPort === null ? {} : { MAILPIT_PORT: String(input.mailpitPort) }),
         RESTART_POLICY: production ? 'unless-stopped' : 'no',
         ...(caddy ? { HTTP_PORT: input.ports.http, HTTPS_PORT: input.ports.https } : {}),
-        ...(input.ingress === null ? {} : ingressSettings(input.ingress)),
+        ...(layoutOf(input.profiles.join(',')) === SHARED_CADDY_PROFILE
+            ? ingressHosts(input.url, input.adminUrl)
+            : {}),
         DATABASE_HOST: 'db',
         DATABASE_PORT: '3306',
         DATABASE_NAME: 'ghost',
@@ -238,10 +244,13 @@ export function generatedSettings(input: {
     });
 }
 
-/** What puts a directory's services on the shared Caddy's network, which it does not create. */
-export const ingressSettings = (network: string): Record<string, string> => ({
-    INGRESS_NETWORK: network,
-    INGRESS_EXTERNAL: 'true',
+/**
+ * Behind the shared Caddy: the names the site's own Caddy answers to on the
+ * shared Caddy's network (compose.yml), which are the hosts of its URLs.
+ */
+export const ingressHosts = (url: string, adminUrl: string): Record<string, string> => ({
+    INGRESS_HOST: hostOf(url),
+    ...(adminUrl ? { INGRESS_ADMIN_HOST: hostOf(adminUrl) } : {}),
 });
 
 /** The hostname a URL names, or '' when it is not a URL. */

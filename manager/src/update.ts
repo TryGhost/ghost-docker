@@ -12,7 +12,7 @@ import type { Io } from './io.ts';
 import type { Metadata } from './meta.ts';
 import { runningServices, Snapshot, stopServices } from './recovery.ts';
 import { heading, ok } from './report.ts';
-import { UPDATE_DIR, type SiteFacts } from './site.ts';
+import { caddyServiceOf, UPDATE_DIR, type SiteFacts } from './site.ts';
 import { verifySite } from './verify.ts';
 import { WriterPause } from './writers.ts';
 
@@ -231,8 +231,9 @@ export async function runUpdate(plan: UpdatePlan): Promise<UpdateOutcome> {
             except,
         );
         ok(io, 'services', 'healthy, by their own health checks');
-        if (site.layout === 'production') {
-            await reloadCaddy(io, dir);
+        const caddy = caddyServiceOf(site.layout);
+        if (caddy !== null) {
+            await reloadCaddy(io, dir, caddy);
         }
 
         plan.onStage?.('verifying');
@@ -263,10 +264,10 @@ export async function runUpdate(plan: UpdatePlan): Promise<UpdateOutcome> {
  * `up` recreates Caddy only when its service changed; a Caddyfile or snippet
  * it mounts is loaded only by a reload. One Caddy refuses is a failed update.
  */
-async function reloadCaddy(io: Io, dir: string): Promise<void> {
+async function reloadCaddy(io: Io, dir: string, service: string): Promise<void> {
     const reload = await io.busy(
         'Loading Caddy’s configuration',
-        () => compose(io, { dir })`exec -T caddy caddy reload --config /etc/caddy/Caddyfile`,
+        () => compose(io, { dir })`exec -T ${service} caddy reload --config /etc/caddy/Caddyfile`,
     );
     if (reload.exitCode !== 0) {
         throw new CliError(

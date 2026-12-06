@@ -4,6 +4,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { atomicWrite } from './fs.ts';
+import { INTERNAL_CADDY } from './site.ts';
 
 export const SITE_FILE = join('caddy', 'sites', 'site.caddy');
 const HOSTED_ACTIVITYPUB = 'https://ap.ghost.org';
@@ -23,6 +24,11 @@ export interface RouteOptions {
     /** The ACME account, rendered as `tls <email>`; empty for none. */
     readonly email: string;
     readonly activitypub: boolean;
+    /**
+     * Behind the shared Caddy (shared.ts), which holds the certificates: the
+     * site's own Caddy serves these routes over plain HTTP.
+     */
+    readonly shared?: boolean;
 }
 
 /** The routes' template, with `{{name}}` placeholders. */
@@ -50,16 +56,39 @@ export function fill(template: string, values: Readonly<Record<string, string>>)
 export function renderRoutes(site: RouteOptions): string {
     return fill(readFileSync(TEMPLATE, 'utf8'), {
         project: site.project,
-        addresses: [site.domain, site.adminDomain].filter(Boolean).join(', '),
-        tls: site.email ? `tls ${site.email}` : '# tls you@example.com',
+        service: site.shared ? INTERNAL_CADDY : 'caddy',
+        addresses: [site.domain, site.adminDomain]
+            .filter(Boolean)
+            .map((name) => (site.shared ? `http://${name}` : name))
+            .join(', '),
+        tls: site.shared
+            ? "# Not here: the shared Caddy obtains this site's certificates."
+            : site.email
+              ? `tls ${site.email}`
+              : '# tls you@example.com',
         activitypub: site.activitypub ? `activitypub-${site.project}:8080` : HOSTED_ACTIVITYPUB,
         adminDomain: site.adminDomain,
     });
 }
 
+/**
+ * Behind the shared Caddy, the site's own Caddy is told to trust it, so the
+ * `X-Forwarded-Proto: https` it sends reaches Ghost, which otherwise redirects
+ * to HTTPS for ever. Written once by `install`, beside the routes.
+ */
+export const SHARED_GLOBAL_FILE = join('caddy', 'global', 'shared-caddy.caddy');
+export const SHARED_GLOBAL =
+    '# Written by ./ghost-docker install for a site behind the shared Caddy, whose\n' +
+    '# forwarded headers (X-Forwarded-Proto: https, the visitor\u2019s address) this\n' +
+    '# site\u2019s Caddy passes on to Ghost. Without it Ghost redirects to HTTPS for ever.\n' +
+    'servers {\n\ttrusted_proxies static private_ranges\n}\n';
+
 /** Write the routes into the site. Returns the path written. */
 export function writeRoutes(dir: string, site: RouteOptions): string {
     const path = join(dir, SITE_FILE);
     atomicWrite(path, renderRoutes(site), 0o644);
+    if (site.shared) {
+        atomicWrite(join(dir, SHARED_GLOBAL_FILE), SHARED_GLOBAL, 0o644);
+    }
     return path;
 }

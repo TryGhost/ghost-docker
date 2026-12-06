@@ -19,7 +19,6 @@ import { requireValid } from '../config.ts';
 import type { Context } from '../context.ts';
 import { CliError, describeError, EXIT, UsageError } from '../errors.ts';
 import { refuseForeignProject } from '../project.ts';
-import { RELOAD } from '../shared.ts';
 import { atomicWrite } from '../fs.ts';
 import type { Io } from '../io.ts';
 import { isReleasedMainLayout, migrateReleasedMain } from '../legacy.ts';
@@ -37,6 +36,7 @@ import {
     LAUNCHER,
     launcherContent,
     managerPin,
+    infraStackDir,
     payloadFiles,
     sha256,
     stackDir,
@@ -404,7 +404,8 @@ function refuseCheckouts(source: AnyMetadata['source'], running: Context['source
  * certificates in a volume `up` keeps, so there is no backup, and a failure
  * puts the files back and starts the previous Caddy again: nothing it ran on
  * the new files can have changed anything the old ones depend on. Every site
- * behind it is unreachable while Caddy restarts, and updates on its own.
+ * behind it is unreachable while Caddy restarts, and updates on its own; none
+ * of them writes anything here.
  */
 async function updateInfra(
     io: Io,
@@ -434,7 +435,7 @@ async function updateInfra(
     if (typeof decided === 'object') {
         throw new CliError(`${decided.unordered}. Nothing has been changed.`);
     }
-    const stack = stackDir(io.env);
+    const stack = infraStackDir(io.env);
     const payload = planPayload(dir, stack, INFRA_PROFILE, metadata.payload);
     if (check) {
         io.stdout(
@@ -471,9 +472,7 @@ async function updateInfra(
         io.stdout(
             `Updating the shared Caddy from ${describeStack(from)} to ${describeStack(to)}\n`,
         );
-        // Before any file is written: a site's install or remove reloads the
-        // shared Caddy from this directory's files at any moment, so a written
-        // file is live from then on, and a failure after it needs a reload.
+        // Before any file is written, so one that cannot be pulled changes nothing.
         heading(io, 'Pulling the release’s images');
         const pull = await io.busy(
             'Pulling the images this release names',
@@ -491,12 +490,7 @@ async function updateInfra(
         }
         ok(io, 'images', 'pulled, while Caddy kept running');
         heading(io, 'Keeping the current files');
-        // Not the sites' routes: the update never writes them, and a site
-        // installed meanwhile adds its own, which putting files back would lose.
-        const snapshot = new Snapshot(
-            dir,
-            touched(metadata, payload).filter((path) => path !== join('caddy', 'sites')),
-        );
+        const snapshot = new Snapshot(dir, touched(metadata, payload));
         snapshot.take();
         ok(io, UPDATE_DIR, 'the configuration, the metadata and the files this update writes');
         let started = false;
@@ -526,26 +520,23 @@ async function updateInfra(
                         (started ? ' Caddy may be stopped until then.' : ''),
                 );
             }
-            try {
-                if (started) {
+            // Nothing loads the written files before Caddy is restarted on them.
+            if (started) {
+                try {
                     await caddyUp(io, dir, `Starting ${describeStack(from)}'s Caddy again`);
-                } else {
-                    // Never restarted, but a site's reload may have loaded the
-                    // written files: load the ones put back.
-                    await reloadCaddy(io, dir);
+                } catch (again) {
+                    throw new CliError(
+                        `the files are ${describeStack(from)}'s again, but Caddy did not start on them: ${describeError(again)}\n` +
+                            '  Sites behind it may be unreachable, or served by the release that failed, until it\n' +
+                            `  does: docker compose up -d, then docker compose exec caddy ${RELOAD},\n` +
+                            `  and docker compose logs caddy, in ${dir}. The files as they were are in ${UPDATE_DIR}/files;\n` +
+                            `  remove ${UPDATE_DIR} once Caddy runs on them.`,
+                    );
                 }
-            } catch (again) {
-                throw new CliError(
-                    `the files are ${describeStack(from)}'s again, but Caddy did not ${started ? 'start on' : 'load'} them: ${describeError(again)}\n` +
-                        '  Sites behind it may be unreachable, or served by the release that failed, until it\n' +
-                        `  does: docker compose up -d, then docker compose exec caddy ${RELOAD.join(' ')},\n` +
-                        `  and docker compose logs caddy, in ${dir}. The files as they were are in ${UPDATE_DIR}/files;\n` +
-                        `  remove ${UPDATE_DIR} once Caddy runs on them.`,
-                );
             }
             snapshot.remove();
             throw new CliError(
-                `the update failed; the shared Caddy is back on ${describeStack(from)}${started ? ', and running' : ', with its configuration loaded again'}.`,
+                `the update failed; the shared Caddy is back on ${describeStack(from)}${started ? ', and running' : ', which it never stopped running'}.`,
             );
         }
         snapshot.remove();
@@ -558,6 +549,8 @@ async function updateInfra(
     );
     return EXIT.ok;
 }
+
+const RELOAD = 'caddy reload --config /etc/caddy/Caddyfile';
 
 /** `up --wait`, and Caddy healthy by its own check. */
 async function caddyUp(io: Io, dir: string, spinner: string): Promise<void> {
@@ -576,8 +569,7 @@ async function caddyUp(io: Io, dir: string, spinner: string): Promise<void> {
 async function reloadCaddy(io: Io, dir: string): Promise<void> {
     const reload = await io.busy(
         'Loading the configuration',
-        // One at a time with the sites' route changes (shared.ts RELOAD).
-        () => compose(io, { dir })`exec -T caddy ${[...RELOAD]}`,
+        () => compose(io, { dir })`exec -T caddy ${RELOAD.split(' ')}`,
     );
     if (reload.exitCode !== 0) {
         throw new CliError(

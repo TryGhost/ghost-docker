@@ -16,6 +16,12 @@ import type { Layout } from './site.ts';
 
 export const stackDir = (env: NodeJS.ProcessEnv): string =>
     env.GD_STACK_DIR ?? '/opt/ghost-docker/stack';
+/**
+ * The shared Caddy's own stack (shared.ts): a compose.yml and caddy/ of its
+ * own, in the payload's infra/, written into its directory as a site's are.
+ */
+export const infraStackDir = (env: NodeJS.ProcessEnv): string => join(stackDir(env), INFRA_STACK);
+const INFRA_STACK = 'infra';
 export const launcherSource = (env: NodeJS.ProcessEnv): string =>
     env.GD_LAUNCHER_SOURCE ?? '/opt/ghost-docker/launcher/ghost-docker';
 
@@ -32,16 +38,15 @@ export const isCheckout = (context: Context, dir: string): boolean =>
 /**
  * The top-level payload entries a directory of each layout does without: a
  * site with no Caddy has no routes, and cannot select analytics, whose
- * Tinybird jobs are built from tinybird/; a site behind the shared Caddy has
- * its routes in the shared Caddy's directory; and that directory runs Caddy
- * alone.
+ * Tinybird jobs are built from tinybird/. The shared Caddy's directory takes
+ * the whole of its own stack (infraStackDir), which is no part of a site's.
  */
 const UNUSED: Record<Layout, readonly string[]> = {
     local: ['caddy', 'tinybird'],
     production: [],
     'no-caddy': ['caddy', 'tinybird'],
-    'shared-caddy': ['caddy'],
-    infra: ['mysql-init', 'tinybird', 'ghost.env.example'],
+    'shared-caddy': [],
+    infra: [],
 };
 
 /**
@@ -49,7 +54,7 @@ const UNUSED: Record<Layout, readonly string[]> = {
  * order; with a layout, only those a directory of that layout uses.
  */
 export function payloadFiles(stack: string, layout?: Layout): string[] {
-    const unused = layout === undefined ? [] : UNUSED[layout];
+    const unused = [INFRA_STACK, ...(layout === undefined ? [] : UNUSED[layout])];
     return filesUnder(stack).filter((file) => !unused.includes(file.split('/')[0]!));
 }
 

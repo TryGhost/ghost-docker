@@ -6,15 +6,15 @@
 # Builds the manager image from this checkout, sets up the shared Caddy with
 # `install --infra`, and installs two production sites behind it: one on
 # Ghost 6.61.0 with ActivityPub, one on the newest Ghost 6, each with its own
-# MySQL. Caddy serves them with its own test CA under names curl resolves to
-# this host. A third site asking for a domain the shared Caddy already serves
-# is refused before anything is written. Then each operation on one site is
-# checked to leave the other as it was, the same containers serving the same
-# routes: updating the first site's Ghost, backing it up and restoring it over
-# itself, restarting and recreating the shared Caddy (both sites come back),
-# and removing the second site, whose routes go with it, then restoring it
-# from its backup, which holds them. The shared Caddy's
-# own directory answers self-update; moving it between releases is unit-tested.
+# MySQL, and its own Caddy, which publishes no port. The shared Caddy serves
+# them with its own test CA under names curl resolves to this host. A third
+# site asking for a domain another already answers to is refused before
+# anything is written. Then each operation on one site is checked to leave the
+# other, and the shared Caddy's container and files, as they were: updating the
+# first site's Ghost, backing it up and restoring it over itself, and taking
+# the second site down and restoring it from its backup. Restarting and
+# recreating the shared Caddy brings both sites back. The shared Caddy's own
+# directory answers self-update; moving it between releases is unit-tested.
 #
 # It pulls images, starts containers and binds ports 80 and 443 (it fails
 # when something else holds them, or is skipped with GD_E2E_ALLOW_SKIP=1). It
@@ -53,7 +53,7 @@ work_dir shared-caddy
 SITES=()
 SITE=""
 
-# The members first, then the shared Caddy and its network, then every
+# The sites first, then the shared Caddy and its network, then every
 # directory, removed as root: MySQL's data belongs to MySQL's user.
 teardown() {
     local site
@@ -98,8 +98,17 @@ containers() {
     compose_in "$1" ps --all -q | sort | xargs docker inspect --format '{{.Id}} {{.State.StartedAt}}'
 }
 
-# routes -- the shared Caddy's routes files, with their checksums.
-routes() { (cd "$CADDY/caddy/sites" && find . -type f | sort | xargs shasum -a 256); }
+# shared_caddy -- the shared Caddy's container, and every file of its
+# directory's caddy/, with their checksums: what no site's operation changes.
+shared_caddy() {
+    containers "$CADDY"
+    (cd "$CADDY/caddy" && find . -type f | sort | xargs shasum -a 256)
+}
+
+# unchanged BEFORE -- the shared Caddy is the container it was, on the files it had.
+unchanged() {
+    [[ $(shared_caddy) == "$1" ]] || fail "the shared Caddy's container or files changed" "$(shared_caddy)"
+}
 
 # untouched SITE BEFORE -- SITE's containers are the ones there were, as they were.
 untouched() {
@@ -121,7 +130,8 @@ run env GD_IMAGE=$IMAGE "$WORK/launcher-only/ghost-docker" --dir "$CADDY" instal
 expect_status 0
 expect_output 'The shared Caddy is installed'
 [[ $(setting "$CADDY" COMPOSE_PROFILES) == infra ]] || fail "the shared Caddy's profiles are not infra"
-[[ ! -e $CADDY/ghost.env && ! -e $CADDY/mysql-init && ! -e $CADDY/data ]] || fail "the shared Caddy has a site's files"
+[[ ! -e $CADDY/ghost.env && ! -e $CADDY/mysql-init && ! -e $CADDY/data && ! -e $CADDY/caddy/sites ]] ||
+    fail "the shared Caddy has a site's files"
 [[ $(docker network inspect ghost-ingress --format '{{index .Labels "org.ghost.docker.infra.dir"}}') == "$CADDY" ]] ||
     fail "the network does not say where the shared Caddy is"
 [[ $(compose_in "$CADDY" ps --format '{{.Service}} {{.Health}}') == 'caddy healthy' ]] ||
@@ -148,30 +158,36 @@ A=$SITE
 run env GD_IMAGE=$IMAGE "$WORK/launcher-only/ghost-docker" --dir "$A" install --domain "$DOMAIN_A" \
     --version "$FROM" --with activitypub --no-prompt
 expect_status 0
-expect_output 'served by the shared Caddy'
+expect_output 'Ingress +the shared Caddy in'
 new_site bravo
 B=$SITE
 run env GD_IMAGE=$IMAGE "$WORK/launcher-only/ghost-docker" --dir "$B" install --domain "$DOMAIN_B" --no-prompt
 expect_status 0
 for site in "$A" "$B"; do
     [[ $(setting "$site" COMPOSE_PROFILES) == shared-caddy* ]] || fail "$site is not behind the shared Caddy"
-    [[ ! -e $site/caddy ]] || fail "$site has a Caddy of its own"
-    [[ -z $(compose_in "$site" ps -q caddy) ]] || fail "$site runs a Caddy"
+    # Its own Caddy and routes, over plain HTTP, publishing nothing.
+    grep -q '^http://' "$site/caddy/sites/site.caddy" || fail "$site's routes are not plain HTTP" "$(cat "$site/caddy/sites/site.caddy")"
+    [[ -n $(compose_in "$site" ps -q caddy-internal) ]] || fail "$site's own Caddy is not running"
+    [[ -z $(compose_in "$site" ps -q caddy) ]] || fail "$site runs a Caddy on 80 and 443"
+    [[ -z $(docker port "$(compose_in "$site" ps -q caddy-internal)") ]] || fail "$site's Caddy publishes a port"
     [[ -n $(compose_in "$site" ps -q db) ]] || fail "$site has no MySQL of its own"
 done
-[[ -f $CADDY/caddy/sites/ghost-alpha-e2e-test.caddy && -f $CADDY/caddy/sites/ghost-bravo-e2e-test.caddy ]] ||
-    fail "the routes are not in the shared Caddy" "$(ls "$CADDY/caddy/sites")"
+[[ -z $(find "$CADDY/caddy" -name '*alpha*' -o -name '*bravo*') ]] || fail "the shared Caddy's directory names a site"
 [[ -n $(compose_in "$A" ps -q activitypub) ]] || fail "alpha's ActivityPub is not running"
 version_a=$(compose_in "$A" exec -T ghost printenv GHOST_VERSION)
 version_b=$(compose_in "$B" exec -T ghost printenv GHOST_VERSION)
 [[ $version_a == "$FROM" && $version_b != "$FROM" ]] || fail "the sites run $version_a and $version_b"
 serves "$DOMAIN_A"
 serves "$DOMAIN_B"
+# Ghost is told the visitor used HTTPS, or it would redirect there for ever.
+[[ $(curl --disable --silent --insecure --noproxy '*' --max-time 20 --resolve "$DOMAIN_A:443:127.0.0.1" \
+    --output /dev/null --write-out '%{http_code}' "https://$DOMAIN_A/") == 200 ]] ||
+    fail "alpha's front page does not answer 200 through both Caddies"
 for site in "$A" "$B"; do
     run gd "$site" check
     expect_status 0
     expect_output 'shared caddy +healthy'
-    expect_output 'routes +.*\.caddy, in the shared Caddy'
+    expect_output 'ok +caddy +healthy'
 done
 run gd "$A" list
 expect_status 0
@@ -180,47 +196,68 @@ expect_output '^ghost-alpha-e2e-test +shared-caddy '
 expect_output '^ghost-bravo-e2e-test +shared-caddy '
 ok "alpha on Ghost $version_a with ActivityPub, bravo on Ghost $version_b; both served, check passes"
 
-step "A domain the shared Caddy serves is refused before anything is written"
+step "A domain another site answers to is refused before anything is written"
 new_site charlie
 run env GD_IMAGE=$IMAGE "$WORK/launcher-only/ghost-docker" --dir "$SITE" install --domain "www.$DOMAIN_B" \
     --admin-domain "$DOMAIN_A" --no-prompt
 expect_status 1
-expect_output "already serves $DOMAIN_A"
+expect_output "$DOMAIN_A is already served behind the shared Caddy"
 [[ -z $(find "$SITE" -mindepth 1 -not -name .ghost-docker-probe) ]] ||
     fail "the refused install wrote into its directory" "$(ls -A "$SITE")"
 ok "refused, and $SITE is empty"
 
 before_b=$(containers "$B")
-routes_before=$(routes)
+shared_before=$(shared_caddy)
 
-step "Updating alpha's Ghost leaves bravo untouched"
+step "Updating alpha's Ghost leaves bravo and the shared Caddy untouched"
 run gd "$A" update
 expect_status 0
 expect_output "Updated Ghost from $FROM to "
 [[ $(compose_in "$A" exec -T ghost printenv GHOST_VERSION) != "$FROM" ]] || fail "alpha still runs $FROM"
 serves "$DOMAIN_A"
 untouched "$B" "$before_b"
-[[ $(routes) == "$routes_before" ]] || fail "the routes changed" "$(routes)"
+unchanged "$shared_before"
 [[ $(through "$DOMAIN_B") == "https://$DOMAIN_B/" ]] || fail "bravo no longer answers"
-ok "alpha updated; bravo's containers and every route as they were"
+ok "alpha updated; bravo's containers and the shared Caddy as they were"
 
-step "Backing alpha up and restoring it over itself leaves bravo untouched"
+step "Backing alpha up and restoring it over itself leaves bravo and the shared Caddy untouched"
 run gd "$A" backup
 expect_status 0
 backup=$(find "$A/backups" -mindepth 1 -maxdepth 1 | sort | tail -1)
-jq -e '.routes == "routes.caddy"' "$backup/manifest.json" >/dev/null ||
-    fail "the backup does not hold alpha's routes" "$(cat "$backup/manifest.json")"
-[[ $(tail -n +2 "$CADDY/caddy/sites/ghost-alpha-e2e-test.caddy") == "$(cat "$backup/routes.caddy")" ]] ||
-    fail "the backup's routes are not alpha's, without their marker line" "$(cat "$backup/routes.caddy")"
+# Its routes are its own files, so the backup holds them as a single site's.
+[[ -f $backup/site/caddy/sites/site.caddy ]] || fail "the backup does not hold alpha's routes" "$(find "$backup" -maxdepth 3)"
 run gd "$A" restore --yes "$backup"
 expect_status 0
 serves "$DOMAIN_A"
 untouched "$B" "$before_b"
-[[ $(routes) == "$routes_before" ]] || fail "the routes changed" "$(routes)"
-ok "restored $(basename "$backup"); bravo's containers and every route as they were"
+unchanged "$shared_before"
+ok "restored $(basename "$backup"); bravo's containers and the shared Caddy as they were"
+
+step "Taking bravo down, and restoring it, leaves alpha and the shared Caddy untouched"
+before_a=$(containers "$A")
+run gd "$B" backup
+expect_status 0
+backup_b=$(find "$B/backups" -mindepth 1 -maxdepth 1 | sort | tail -1)
+out=$(compose_in "$B" down 2>&1) || fail "bravo did not come down" "$out"
+[[ -z $(compose_in "$B" ps --all -q) ]] || fail "bravo's containers are still there"
+docker network inspect ghost-ingress >/dev/null 2>&1 || fail "taking a site down removed the shared Caddy's network"
+[[ $(through "$DOMAIN_B") != "https://$DOMAIN_B/" ]] || fail "bravo still answers"
+serves "$DOMAIN_A"
+untouched "$A" "$before_a"
+unchanged "$shared_before"
+run gd "$A" list
+expect_output '^ghost-alpha-e2e-test +shared-caddy '
+refute_output 'ghost-bravo-e2e-test'
+run gd "$B" restore --yes "$backup_b"
+expect_status 0
+serves "$DOMAIN_B"
+serves "$DOMAIN_A"
+untouched "$A" "$before_a"
+unchanged "$shared_before"
+before_b=$(containers "$B")
+ok "bravo taken down and restored behind the shared Caddy; alpha and the shared Caddy as they were"
 
 step "Restarting, and recreating, the shared Caddy brings both back"
-before_a=$(containers "$A")
 compose_in "$CADDY" restart caddy >/dev/null 2>&1 || fail "Caddy did not restart"
 serves "$DOMAIN_A"
 serves "$DOMAIN_B"
@@ -232,36 +269,5 @@ serves "$DOMAIN_B"
 untouched "$A" "$before_a"
 untouched "$B" "$before_b"
 ok "both answer after a restart and after down and up; neither site's containers changed"
-
-step "Removing bravo removes its routes, and leaves alpha untouched"
-run gd "$B" backup
-expect_status 0
-backup_b=$(find "$B/backups" -mindepth 1 -maxdepth 1 | sort | tail -1)
-run gd "$B" remove
-expect_status 2
-expect_output 'Run it again with --yes'
-run gd "$B" remove --yes
-expect_status 0
-[[ ! -e $CADDY/caddy/sites/ghost-bravo-e2e-test.caddy ]] || fail "bravo's routes are still there"
-[[ -f $CADDY/caddy/sites/ghost-alpha-e2e-test.caddy ]] || fail "alpha's routes went too"
-[[ -z $(compose_in "$B" ps --all -q) ]] || fail "bravo's containers are still there"
-[[ -f $B/.env ]] || fail "bravo's directory was not kept"
-[[ $(through "$DOMAIN_B") != "https://$DOMAIN_B/" ]] || fail "bravo still answers"
-serves "$DOMAIN_A"
-untouched "$A" "$before_a"
-run gd "$A" list
-expect_output '^ghost-alpha-e2e-test +shared-caddy '
-refute_output 'ghost-bravo-e2e-test'
-ok "bravo removed with its routes; alpha's containers as they were, and served"
-
-step "Restoring bravo's backup writes its routes back"
-run gd "$B" restore --yes "$backup_b"
-expect_status 0
-expect_output "the backup's, written to"
-[[ -f $CADDY/caddy/sites/ghost-bravo-e2e-test.caddy ]] || fail "bravo's routes were not written back"
-serves "$DOMAIN_B"
-serves "$DOMAIN_A"
-untouched "$A" "$before_a"
-ok "bravo restored behind the shared Caddy, with the routes its backup held; alpha untouched"
 
 passed 'All shared Caddy checks passed.'

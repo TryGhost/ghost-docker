@@ -57,7 +57,7 @@ ghost-docker install [--local | --domain example.com [--admin-domain admin.examp
                      [--channel stable|beta | --release vX.Y.Z] [--no-prompt] [--no-start]
 ghost-docker install --import BUNDLE [--name NAME] [--port 2368] [--with mailpit] [--no-prompt] [--no-start]
 ghost-docker install --import BUNDLE [--domain DOMAIN] [--admin-domain DOMAIN] [--email EMAIL | --no-caddy] [--no-start]
-ghost-docker install --infra [--name NAME] [--channel stable|beta | --release vX.Y.Z] [--no-start]
+ghost-docker install --infra [--name NAME] [--email you@example.com] [--channel stable|beta | --release vX.Y.Z] [--no-start]
 ```
 
 | Option | Meaning |
@@ -325,12 +325,15 @@ curl -fsSL https://docker.ghost.org/install.sh | bash -s -- install --domain sho
 ```
 
 On a server with the shared Caddy, every production install joins it, except
-one with `--no-caddy`, and its routes are written to the shared Caddy's
-`caddy/sites/`. A domain it already
-serves is refused. `./ghost-docker remove`, in a site's directory, removes its
-routes and takes it down, leaving the other sites alone. A site installed with
-a Caddy of its own cannot be moved behind the shared Caddy yet. The trust
-model, restarts, updates and capacity are in
+one with `--no-caddy`. The site keeps a Caddy and routes of its own, in its
+own directory, which publishes no port; the shared Caddy obtains its
+certificate when the domain is first asked for, and passes its requests on.
+A domain another site behind it already answers to is refused.
+`docker compose down`, in a site's directory, takes it down and leaves the
+other sites and the shared Caddy alone. `--email` is given to `install
+--infra`, once, for every site. A site installed with a Caddy of its own
+cannot be moved behind the shared Caddy yet. How it is connected,
+certificates, the trust model, restarts, updates and capacity are in
 [caddy.md](caddy.md#the-shared-caddy).
 
 ## Ports, and your existing proxy
@@ -382,7 +385,6 @@ How ports are detected on each platform: [Ports](reference.md#ports).
 ./ghost-docker self-update  # ghost-docker itself; see below
 ./ghost-docker backup     # the databases, content and configuration, into backups/
 ./ghost-docker restore backups/<backup>
-./ghost-docker remove     # take the site down; its directory and data stay
 ```
 
 `check` exits non-zero when anything is wrong. A new production site whose DNS
@@ -392,8 +394,8 @@ is verified](reference.md#how-a-site-is-verified).
 
 The routes are a file you edit, `caddy/sites/site.caddy`, followed by
 `docker compose exec caddy caddy reload --config /etc/caddy/Caddyfile`; see
-[caddy.md](caddy.md). Behind the shared Caddy, they are in its directory
-instead, and it is reloaded there.
+[caddy.md](caddy.md). Behind the shared Caddy, the site's Caddy is the
+service `caddy-internal`, and is what you reload.
 
 ## update
 

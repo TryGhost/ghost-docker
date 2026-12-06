@@ -114,15 +114,16 @@ Site mode is selected through `COMPOSE_PROFILES`, and exactly one of `local`,
 | `local` | `ghost`, `db` | Ghost on `127.0.0.1:${GHOST_PORT}` | `local` |
 | `production` | `ghost`, `db`, `caddy` | Caddy on `${HTTP_PORT}` / `${HTTPS_PORT}` | `production` |
 | `no-caddy` | `ghost`, `db` | [Your own proxy](#your-own-proxy), to Ghost on `127.0.0.1:${GHOST_PORT}` | `production` |
-| `shared-caddy` | `ghost`, `db` | [The shared Caddy](caddy.md#the-shared-caddy), on its network `${INGRESS_NETWORK}` | `production` |
+| `shared-caddy` | `ghost`, `db`, `caddy-internal` | [The shared Caddy](caddy.md#the-shared-caddy), through the site's own Caddy, which publishes no port | `production` |
 
 A `no-caddy` or `shared-caddy` site is a production site in every other way:
 backup, restore, update, `self-update` and the upgrade supervisor treat it as
-one, and production's rules below apply to it. The shared Caddy's own
-directory selects `infra`, and nothing else: Caddy alone, with no site. Its
-`.env` needs no Ghost or database settings, so compose.yml guards none of
-them with `:?` (Compose interpolates the services a profile leaves out too);
-`config validate` requires them for a site instead.
+one, and production's rules below apply to it. Behind the shared Caddy,
+`INGRESS_HOST` and `INGRESS_ADMIN_HOST` must be the hosts of `URL` and
+`ADMIN_URL`: they name the site's Caddy on the shared Caddy's network, and
+`config validate` reports a mismatch. The shared Caddy's own directory has a
+`compose.yml` of its own and selects `infra`, and nothing else: Caddy alone,
+with no site, and no Ghost or database settings.
 
 Optional per-site profiles are added to the same list and are purely additive.
 Adding one never changes the site mode:
@@ -275,13 +276,9 @@ Each service has a unique alias suffixed with the project name:
 - `mailpit-${COMPOSE_PROJECT_NAME}:1025` (SMTP)
 
 Generated proxy routes and helper clients use these, never the bare service
-name. Ghost, ActivityPub and analytics are also on the `ingress` network, under
-the same aliases, which is all Caddy reaches: never MySQL. A site with its own
-Caddy has an `ingress` network of its own. Behind the shared Caddy it is the
-shared Caddy's, `ghost-ingress`, which `.env` names (`INGRESS_NETWORK`, with
-`INGRESS_EXTERNAL=true`, since the manager created it and no Compose project
-owns it); there every site's bare service names answer for every site, so
-only the unique aliases identify one. `COMPOSE_PROJECT_NAME` is the site's stable identity and is kept
+name. Behind [the shared Caddy](caddy.md#the-shared-caddy), the site's own
+Caddy is also on the shared Caddy's network, `ghost-ingress`, as
+`<domain>.ghost.internal`; nothing else of the site is. `COMPOSE_PROJECT_NAME` is the site's stable identity and is kept
 independent of the directory name. `install` chooses it once: the domain's in
 production, and locally the directory's name and a random pair
 (`ghost-local-blog-secondary-roadrunner`) that no project on the daemon has,

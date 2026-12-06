@@ -14,10 +14,11 @@ import { describeMetadata, readMetadata } from '../meta.ts';
 import { foreignProject, PROJECT_LABEL } from '../project.ts';
 import { failed, printChecks, type Check } from '../report.ts';
 import { imageDrift, observeSite, resolveSite, type ResolvedSite } from '../resolved.ts';
-import { INGRESS_NETWORK } from '../shared.ts';
+import { SERVICE_LABEL } from '../shared.ts';
 import {
     hasProfile,
     INFRA_PROFILE,
+    INTERNAL_CADDY,
     SHARED_CADDY_PROFILE,
     readSettings,
     RESTORE_DIR,
@@ -317,20 +318,17 @@ export const listCommand = defineCommand({
             io.stderr('error: docker compose ls failed\n');
             return EXIT.failure;
         }
-        // The shared Caddy's mode is infra; a production site any of whose
-        // containers is on its network is behind it.
+        // The shared Caddy's mode is infra; a production site with a Caddy of
+        // its own for the shared one to reach is behind it.
         const modes = new Map<string, string>();
         for (const container of containers) {
             const project = container.labels[PROJECT_LABEL] ?? '';
-            const mode = container.labels['org.ghost.docker.mode'] ?? '';
+            const behind =
+                modes.get(project) === SHARED_CADDY_PROFILE ||
+                container.labels[SERVICE_LABEL] === INTERNAL_CADDY;
             modes.set(
                 project,
-                mode === INFRA_PROFILE
-                    ? INFRA_PROFILE
-                    : modes.get(project) === SHARED_CADDY_PROFILE ||
-                        (mode === 'production' && container.networks.includes(INGRESS_NETWORK))
-                      ? SHARED_CADDY_PROFILE
-                      : mode,
+                behind ? SHARED_CADDY_PROFILE : (container.labels['org.ghost.docker.mode'] ?? ''),
             );
         }
         const sites = projects
@@ -347,8 +345,8 @@ export const listCommand = defineCommand({
             }
             if ([...modes.values()].includes(SHARED_CADDY_PROFILE)) {
                 io.stdout(
-                    `\n${SHARED_CADDY_PROFILE} is a production site behind the shared Caddy (${INFRA_PROFILE}), which serves\n` +
-                        "its routes from a file named for it in the shared Caddy's caddy/sites/.\n",
+                    `\n${SHARED_CADDY_PROFILE} is a production site behind the shared Caddy (${INFRA_PROFILE}), which holds\n` +
+                        'ports 80 and 443 and passes each request to the site\u2019s own Caddy.\n',
                 );
             }
         }

@@ -10,7 +10,6 @@ import { CliError } from './errors.ts';
 import { modeOf, readIfExists } from './fs.ts';
 import type { Io } from './io.ts';
 import { ok, type Check } from './report.ts';
-import { INGRESS_NETWORK } from './shared.ts';
 import {
     COMPOSE_OVERRIDE_FILE,
     ENV_EXAMPLE_FILE,
@@ -38,10 +37,11 @@ export interface Finding {
 /** Keys required in `.env` that nothing else would catch, by mode. */
 export const REQUIRED_KEYS = {
     common: ['COMPOSE_PROFILES', 'COMPOSE_PROJECT_NAME', 'SITE_MODE', 'PROJECT_DIR'],
-    /** compose.yml does not `:?`-guard these: the shared Caddy's directory has none. */
-    site: ['GHOST_VERSION', 'URL', 'DATABASE_PASSWORD', 'DATABASE_ROOT_PASSWORD'],
-    /** Behind the shared Caddy, and in its own directory. */
-    shared: ['INGRESS_NETWORK'],
+    /** A site's; the shared Caddy's directory has neither. */
+    site: ['GHOST_VERSION'],
+    production: ['URL'],
+    /** Behind the shared Caddy: its own Caddy's name on the shared Caddy's network. */
+    shared: ['INGRESS_HOST'],
 } as const;
 
 /** Modes that hold credentials and are still private. */
@@ -143,6 +143,7 @@ export async function validateEnv(io: Io, dir: string): Promise<Finding[]> {
     const required = [
         ...REQUIRED_KEYS.common,
         ...REQUIRED_KEYS.site,
+        ...(mode === 'production' ? REQUIRED_KEYS.production : []),
         ...(behindSharedCaddy ? REQUIRED_KEYS.shared : []),
     ];
     for (const key of required) {
@@ -170,7 +171,7 @@ export async function validateEnv(io: Io, dir: string): Promise<Finding[]> {
     }
 
     if (behindSharedCaddy) {
-        findings.push(...externalIngress(file, values));
+        findings.push(...ingressNames(file, values));
     }
 
     // The extra databases are created once, on first initialisation. A custom
@@ -232,8 +233,7 @@ export async function validateEnv(io: Io, dir: string): Promise<Finding[]> {
 }
 
 /**
- * The shared Caddy's directory: Caddy alone, so `infra` and nothing else,
- * on the network the manager created for it.
+ * The shared Caddy's directory: Caddy alone, so `infra` and nothing else.
  */
 function validateInfra(file: string, values: Record<string, string>): Finding[] {
     const findings: Finding[] = [];
@@ -254,38 +254,38 @@ function validateInfra(file: string, values: Record<string, string>): Finding[] 
             ),
         );
     }
-    for (const key of [...REQUIRED_KEYS.common, ...REQUIRED_KEYS.shared]) {
+    for (const key of REQUIRED_KEYS.common) {
         if (values[key] === undefined) {
             findings.push(error(file, `${key} is required for the shared Caddy`));
         } else if (values[key] === '') {
             findings.push(error(file, `${key} is empty`));
         }
     }
-    return [...findings, ...externalIngress(file, values)];
+    return findings;
 }
 
 /**
- * The shared Caddy's network is the manager's, so Compose must not create or
- * remove it; and it is the one the manager finds the shared Caddy by.
+ * Behind the shared Caddy, a site is reached by the names its own Caddy has
+ * on the shared Caddy's network, which compose.yml takes from these: they
+ * must be the hosts of URL and ADMIN_URL, or the site is not served.
  */
-const externalIngress = (file: string, values: Record<string, string>): Finding[] => [
-    ...(values.INGRESS_NETWORK && values.INGRESS_NETWORK !== INGRESS_NETWORK
-        ? [
-              error(
-                  file,
-                  `INGRESS_NETWORK must be ${INGRESS_NETWORK}, the shared Caddy's network: got ${values.INGRESS_NETWORK}`,
-              ),
-          ]
-        : []),
-    ...(values.INGRESS_EXTERNAL === 'true'
-        ? []
-        : [
-              error(
-                  file,
-                  `INGRESS_EXTERNAL must be true: ${values.INGRESS_NETWORK || 'the network'} is the shared Caddy's, which no Compose project creates or removes`,
-              ),
-          ]),
-];
+const ingressNames = (file: string, values: Record<string, string>): Finding[] =>
+    (
+        [
+            ['INGRESS_HOST', 'URL'],
+            ['INGRESS_ADMIN_HOST', 'ADMIN_URL'],
+        ] as const
+    ).flatMap(([key, url]) => {
+        const host = hostOf(values[url] ?? '');
+        return (values[key] ?? '') === host || (values[key] === undefined && host === '')
+            ? []
+            : [
+                  error(
+                      file,
+                      `${key} must be ${host || 'unset'}, the host of ${url}, for the shared Caddy to reach this site: got ${values[key] || 'nothing'}`,
+                  ),
+              ];
+    });
 
 /**
  * `ghost.env` holds Ghost application settings only. Two mistakes matter, and

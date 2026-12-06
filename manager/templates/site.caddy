@@ -1,7 +1,7 @@
 # Routes for {{project}}, written by ./ghost-docker install. This file is
 # yours: edit it, then reload Caddy:
 #
-#   docker compose exec caddy caddy reload --config /etc/caddy/Caddyfile
+#   docker compose exec {{service}} caddy reload --config /etc/caddy/Caddyfile
 #
 # docs/caddy.md lists the snippets and the arguments each one takes.
 

@@ -9,16 +9,10 @@ import type { Io } from './io.ts';
 import { NetworkUnavailable, type SiteNetwork } from './network.ts';
 import { CliError } from './errors.ts';
 import { failed, heading, printChecks, type Check } from './report.ts';
-import {
-    describeShared,
-    findSharedCaddy,
-    INGRESS_NETWORK,
-    routeFiles,
-    routesFile,
-    routesPath,
-} from './shared.ts';
+import { findSharedCaddy, INGRESS_NETWORK } from './shared.ts';
 import {
     hasProfile,
+    caddyServiceOf,
     NO_CADDY_PROFILE,
     SHARED_CADDY_PROFILE,
     readSettings,
@@ -216,20 +210,26 @@ export async function verifyIngress(
     const checks: Check[] = [
         healthy('ghost', state('ghost'), 'its Admin API answers inside the container'),
     ];
-    // Behind the shared Caddy, Caddy is, in another project.
-    const shared =
-        site.layout === SHARED_CADDY_PROFILE ? await sharedCaddyOf(io, site, checks) : null;
+    // Behind the shared Caddy, the site's own Caddy serves it, and the shared
+    // one, in another project, is what the site is asked through.
+    const shared = site.layout === SHARED_CADDY_PROFILE ? await sharedCaddyOf(io, checks) : null;
     const caddy = shared === null ? state('caddy') : shared.state;
     if (production) {
         checks.push(
             healthy(
-                shared === null ? 'caddy' : 'shared caddy',
-                caddy,
+                'caddy',
+                state(caddyServiceOf(site.layout) ?? 'caddy'),
                 'its admin API answers, with its configuration loaded',
             ),
         );
-        if (shared?.routes) {
-            checks.push(shared.routes);
+        if (shared !== null && caddy !== undefined) {
+            checks.push(
+                healthy(
+                    'shared caddy',
+                    caddy,
+                    'its admin API answers, with its configuration loaded',
+                ),
+            );
         }
         // The domain, and the admin domain when it has one of its own.
         const adminElsewhere =
@@ -318,15 +318,13 @@ const healthOf = (status: string): string =>
             : '';
 
 /**
- * The shared Caddy a site is behind: its container as `ps` would report it,
- * and whether this site's routes are in its directory. A server with no
- * shared Caddy is reported in `checks`.
+ * The shared Caddy a site is behind: its container as `ps` would report it.
+ * A server with no shared Caddy is reported in `checks`.
  */
 async function sharedCaddyOf(
     io: Io,
-    site: SiteFacts,
     checks: Check[],
-): Promise<{ state: ServiceState | undefined; routes: Check | null } | null> {
+): Promise<{ state: ServiceState | undefined } | null> {
     const shared = await findSharedCaddy(io);
     if (shared === null) {
         checks.push(
@@ -335,44 +333,32 @@ async function sharedCaddyOf(
                 `this site is behind the shared Caddy (${SHARED_CADDY_PROFILE} in COMPOSE_PROFILES), and this server has none: its network ${INGRESS_NETWORK} does not exist`,
             ),
         );
-        return { state: undefined, routes: null };
+        return { state: undefined };
     }
     const { container } = shared;
-    const state: ServiceState | undefined =
-        container === null
-            ? undefined
-            : {
-                  ID: container.id,
-                  Service: 'caddy',
-                  State: container.state,
-                  Health: healthOf(container.status),
-                  ExitCode: 0,
-                  Publishers: container.publishedPorts.map((port) => ({
-                      URL: '',
-                      TargetPort: 0,
-                      PublishedPort: port,
-                      Protocol: 'tcp',
-                  })),
-              };
-    if (container?.state !== 'running') {
-        return { state, routes: null };
+    if (container === null) {
+        checks.push(
+            error(
+                'shared caddy',
+                `it has no container: start it in ${shared.dir || 'its directory'}`,
+            ),
+        );
+        return { state: undefined };
     }
-    const project = site.settings.get('COMPOSE_PROJECT_NAME') || '';
-    const path = routesPath(shared, project);
-    const present = (await routeFiles(io, container).catch(() => null))?.includes(
-        routesFile(project),
-    );
     return {
-        state,
-        routes:
-            present === undefined
-                ? error('routes', `the shared Caddy's caddy/sites/ could not be listed`)
-                : present
-                  ? ok('routes', `${path}, in ${describeShared(shared)}`)
-                  : error(
-                        'routes',
-                        `${path} does not exist, so the shared Caddy has no routes of this site's`,
-                    ),
+        state: {
+            ID: container.id,
+            Service: 'caddy',
+            State: container.state,
+            Health: healthOf(container.status),
+            ExitCode: 0,
+            Publishers: container.publishedPorts.map((port) => ({
+                URL: '',
+                TargetPort: 0,
+                PublishedPort: port,
+                Protocol: 'tcp',
+            })),
+        },
     };
 }
 
