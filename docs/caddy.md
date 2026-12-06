@@ -218,10 +218,12 @@ again, so another site can be installed on its domain meanwhile. Whenever a
 site is verified (after an install, a restore or an update, and by `check`),
 a domain another site also holds is an error named `ingress`, and an
 install that finds one removes what it created. So two installs started at
-once for one domain never both succeed: the one whose Caddy joins later
-always finds the other, and the earlier may find it too, in which case both
-are removed. A name added in `compose.override.yml` is checked like the
-site's own.
+once for one domain are never both left serving it: an install that
+succeeded is still on the network when the other is verified. Which of the
+two is removed is not decided by which started first, and both can be. An
+install with `--no-start` starts and verifies nothing, so this holds for it
+only from its first `check`. A name added in `compose.override.yml` is
+checked like the site's own.
 
 ### Restarting and updating it
 

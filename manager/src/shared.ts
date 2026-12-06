@@ -118,8 +118,9 @@ export interface Holder {
  * down with `docker compose down` holds no name until it is up.
  *
  * Asked before a site is written (refuseTaken) and again once its Caddy has
- * joined (verify.ts): of two sites started at once, the one that joins later
- * always finds the other there.
+ * joined (verify.ts). Two sites started at once cannot both pass that: one
+ * that passed is still on the network when the other asks. Either may be the
+ * one that fails, or both; nothing locks across sites.
  */
 export async function heldByAnother(
     io: Io,
