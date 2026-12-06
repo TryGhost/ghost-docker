@@ -235,6 +235,22 @@ again when it had been recreated. It never updates the sites behind it, and
 their own `self-update` never touches it; each site's own Caddy is updated
 with the site.
 
+### What to keep a copy of
+
+`./ghost-docker backup` is a site's command, and the shared Caddy's directory
+has none: it holds no site's data, and `install --infra` sets it up again.
+Two things in it are yours, and are not written again:
+
+- `caddy/global/*.caddy`: the ACME account, and any other global options,
+  such as a DNS provider, whose file may hold an API token.
+- `caddy/custom/*.caddy`: sites of your own that are not Ghost sites.
+
+Keep a copy of those if you have edited them, and of `compose.override.yml`
+if you wrote one. The certificates, in the `caddy_data` volume, need no copy:
+Caddy obtains each again when its domain is next asked for. On a server with
+many sites, that is many certificates at once, which Let's Encrypt's limits
+can slow down; Caddy retries until it has them.
+
 ### Capacity
 
 Each site's own Caddy uses little memory (about 15 MB idle), and the shared
