@@ -185,7 +185,7 @@ POST_ID=$(jq -er '.posts[0].id' <<<"$body")
 # shellcheck disable=SC2016 # expanded by the container's shell
 compose_in "$A" exec -T --user ghost ghost sh -c \
     'mkdir -p "$GHOST_CONTENT/images/2026/10" && printf "backed-up image" >"$GHOST_CONTENT/images/2026/10/marker.png" &&
-     cp -r "$GHOST_CONTENT/themes/casper" "$GHOST_CONTENT/themes/e2e-theme"' ||
+     cp -r "$GHOST_CONTENT/themes/source" "$GHOST_CONTENT/themes/e2e-theme"' ||
     fail "writing the image and the theme failed"
 run gd "$A" config set ghost.env "$SETTING_KEY" "$SETTING"
 expect_status 0
