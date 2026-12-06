@@ -74,17 +74,44 @@ export const describeShared = (shared: SharedCaddy): string =>
     `the shared Caddy${shared.dir ? ` in ${shared.dir}` : ''}`;
 
 /**
- * Refuses a site whose domains another site behind the shared Caddy already
- * answers to, before anything is written. Docker would attach both, and
- * answer the name with either. Every site's Caddy counts, running or not;
- * one taken down with `docker compose down` holds no name until it is up.
+ * A network left with no Caddy on it is not a shared Caddy a site can go
+ * behind: nothing would serve the site. Refused before anything is written,
+ * wherever a site is about to join it.
  */
-export async function refuseTaken(
+export function refuseWithoutContainer(shared: SharedCaddy): void {
+    if (shared.container === null) {
+        throw new CliError(
+            `${describeShared(shared)} has no Caddy container: only its network, ${shared.network}, is left.\n` +
+                '  Start it first, in its directory (docker compose up -d), or, if it is gone for good,\n' +
+                `  remove the network: docker network rm ${shared.network}. Nothing has been changed.`,
+        );
+    }
+}
+
+/** Another site's Caddy answering to some of a site's domains on the shared network. */
+export interface Holder {
+    readonly domains: readonly string[];
+    readonly project: string;
+    /** Its directory on the host, when its container says. */
+    readonly dir: string | undefined;
+}
+
+/**
+ * The other site, if any, whose Caddy answers on the shared network to one of
+ * `domains`. Docker attaches both and answers the name with either, so a
+ * domain is one site's. Every site's Caddy counts, running or not; one taken
+ * down with `docker compose down` holds no name until it is up.
+ *
+ * Asked before a site is written (refuseTaken) and again once its Caddy has
+ * joined (verify.ts): of two sites started at once, the one that joins later
+ * always finds the other there.
+ */
+export async function heldByAnother(
     io: Io,
-    shared: SharedCaddy,
+    network: string,
     project: string,
     domains: readonly string[],
-): Promise<void> {
+): Promise<Holder | null> {
     const wanted = new Map(
         domains
             .map((domain) => domain.toLowerCase())
@@ -99,16 +126,37 @@ export async function refuseTaken(
     for (const container of others) {
         const detail = await inspectContainer(io.docker, container.id);
         const names =
-            detail?.endpoints.find((endpoint) => endpoint.network === shared.network)?.names ?? [];
+            detail?.endpoints.find((endpoint) => endpoint.network === network)?.names ?? [];
         const taken = names
             .map((alias) => wanted.get(alias.toLowerCase()))
             .filter((domain) => domain !== undefined);
         if (taken.length > 0) {
-            const where = container.labels[WORKING_DIR_LABEL];
-            throw new CliError(
-                `${taken.join(' and ')} ${taken.length > 1 ? 'are' : 'is'} already served behind the shared Caddy, by the site ${container.labels[PROJECT_LABEL] ?? container.name}` +
-                    `${where ? `\n  in ${where}` : ''}. Two sites cannot share a domain. Nothing has been changed.`,
-            );
+            return {
+                domains: [...new Set(taken)],
+                project: container.labels[PROJECT_LABEL] ?? container.name,
+                dir: container.labels[WORKING_DIR_LABEL],
+            };
         }
+    }
+    return null;
+}
+
+/** How to say whose a domain is. */
+export const describeHolder = ({ domains, project, dir }: Holder): string =>
+    `${domains.join(' and ')} ${domains.length > 1 ? 'are' : 'is'} already served behind the shared Caddy, by the site ${project}` +
+    `${dir ? `\n  in ${dir}` : ''}`;
+
+/** Refuses a site whose domains another site holds, before anything is written. */
+export async function refuseTaken(
+    io: Io,
+    shared: SharedCaddy,
+    project: string,
+    domains: readonly string[],
+): Promise<void> {
+    const holder = await heldByAnother(io, shared.network, project, domains);
+    if (holder !== null) {
+        throw new CliError(
+            `${describeHolder(holder)}. Two sites cannot share a domain. Nothing has been changed.`,
+        );
     }
 }

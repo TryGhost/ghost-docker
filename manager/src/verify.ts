@@ -9,7 +9,7 @@ import type { Io } from './io.ts';
 import { NetworkUnavailable, type SiteNetwork } from './network.ts';
 import { CliError } from './errors.ts';
 import { failed, heading, printChecks, type Check } from './report.ts';
-import { findSharedCaddy, INGRESS_NETWORK } from './shared.ts';
+import { describeHolder, findSharedCaddy, heldByAnother, INGRESS_NETWORK } from './shared.ts';
 import {
     hasProfile,
     caddyServiceOf,
@@ -212,7 +212,8 @@ export async function verifyIngress(
     ];
     // Behind the shared Caddy, the site's own Caddy serves it, and the shared
     // one, in another project, is what the site is asked through.
-    const shared = site.layout === SHARED_CADDY_PROFILE ? await sharedCaddyOf(io, checks) : null;
+    const shared =
+        site.layout === SHARED_CADDY_PROFILE ? await sharedCaddyOf(io, site, checks) : null;
     const caddy = shared === null ? state('caddy') : shared.state;
     if (production) {
         checks.push(
@@ -323,6 +324,7 @@ const healthOf = (status: string): string =>
  */
 async function sharedCaddyOf(
     io: Io,
+    site: SiteFacts,
     checks: Check[],
 ): Promise<{ state: ServiceState | undefined } | null> {
     const shared = await findSharedCaddy(io);
@@ -334,6 +336,22 @@ async function sharedCaddyOf(
             ),
         );
         return { state: undefined };
+    }
+    // Checked again now that this site's Caddy has joined: a site started at
+    // the same time, or while this one was down, may hold the same names.
+    const holder = await heldByAnother(
+        io,
+        shared.network,
+        site.settings.get('COMPOSE_PROJECT_NAME') ?? '',
+        [site.domain, site.adminDomain].filter(Boolean),
+    );
+    if (holder !== null) {
+        checks.push(
+            error(
+                'ingress',
+                `${describeHolder(holder)}: requests for a shared domain reach either site. Take one of the two down`,
+            ),
+        );
     }
     const { container } = shared;
     if (container === null) {

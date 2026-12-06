@@ -67,6 +67,7 @@ import {
     INFRA_PROJECT_LABEL,
     INGRESS_NETWORK,
     refuseTaken,
+    refuseWithoutContainer,
     type SharedCaddy,
 } from '../shared.ts';
 import { takenPorts } from '../ports.ts';
@@ -436,7 +437,7 @@ export const installCommand = defineCommand({
         const context = siteContext(io);
         const dir = context.siteDir;
         if (flags.infra) {
-            return installInfra(refuseOccupied(io, context, dir), flags, release);
+            return installInfra(refuseOccupied(io, context, dir, true), flags, release);
         }
         await clearUnfinishedImport(io, context, dir, flags.import !== undefined);
         const target = refuseOccupied(io, context, dir);
@@ -465,8 +466,12 @@ export const installCommand = defineCommand({
     },
 });
 
-/** Refuses a directory that already holds a site, or files the payload would write over. */
-function refuseOccupied(io: Io, context: Context, dir: string): Target {
+/** The files installation writes that are in no payload, by what is installed. */
+const ACME_FILE = join('caddy', 'global', 'acme.caddy');
+const GENERATED = { site: [SITE_FILE, SHARED_GLOBAL_FILE], infra: [ACME_FILE] };
+
+/** Refuses a directory that already holds a site, or files installation would write over. */
+function refuseOccupied(io: Io, context: Context, dir: string, infra = false): Target {
     for (const file of [ENV_FILE, META_FILE]) {
         if (existsSync(join(dir, file))) {
             throw new CliError(
@@ -476,16 +481,19 @@ function refuseOccupied(io: Io, context: Context, dir: string): Target {
         }
     }
     const clone = isCheckout(context, dir);
-    const stack = stackDir(io.env);
+    const stack = infra ? infraStackDir(io.env) : stackDir(io.env);
     const files = clone ? [] : payloadFiles(stack);
-    if (!clone) {
-        const conflicts = payloadConflicts(dir, files);
-        if (conflicts.length > 0) {
-            throw new CliError(
-                `${dir} already has ${conflicts.slice(0, 5).join(', ')}${conflicts.length > 5 ? ', …' : ''}, which installation would write.\n` +
-                    '  Install into a new, empty directory, or move these aside. Nothing has been changed.',
-            );
-        }
+    // The payload, and what installation generates beside it, which a
+    // failed one would otherwise remove as its own.
+    const conflicts = [
+        ...(clone ? [] : payloadConflicts(dir, files)),
+        ...(infra ? GENERATED.infra : GENERATED.site).filter((file) => existsSync(join(dir, file))),
+    ];
+    if (conflicts.length > 0) {
+        throw new CliError(
+            `${dir} already has ${conflicts.slice(0, 5).join(', ')}${conflicts.length > 5 ? ', …' : ''}, which installation would write.\n` +
+                '  Install into a new, empty directory, or move these aside. Nothing has been changed.',
+        );
     }
     for (const data of [...DATA_DIRS, MAILPIT_DATA_DIR]) {
         const path = join(dir, data);
@@ -519,6 +527,7 @@ async function prepare(
     // installed behind it.
     const shared = intent.layout === 'production' ? await findSharedCaddy(io) : null;
     if (shared !== null) {
+        refuseWithoutContainer(shared);
         if (flags.email !== undefined) {
             throw new UsageError(
                 `--email is the ACME account of the Caddy that obtains certificates, which for this site is\n` +
@@ -611,29 +620,10 @@ async function sitePorts(
         : null;
     const wanted = [
         port,
-        // Caddy's, for a site with its own, or the shared Caddy itself.
-        ...(layout === 'production' || layout === INFRA_PROFILE
-            ? [PRODUCTION_PORTS.http, PRODUCTION_PORTS.https]
-            : []),
+        // Caddy's, for a site with its own. The shared Caddy asks for its own (installInfra).
+        ...(layout === 'production' ? [PRODUCTION_PORTS.http, PRODUCTION_PORTS.https] : []),
     ];
-    const holders = taken.holders(wanted);
-    if (holders.size > 0) {
-        throw new CliError(
-            `${[...holders.values()].join('\n  ')}\n` +
-                (holders.has(port)
-                    ? `  Choose another port for Ghost with --port.`
-                    : '  A production site needs ports 80 and 443 for Caddy. Free them first.') +
-                '\n  Nothing was stopped. Nothing has been changed.',
-        );
-    }
-    printChecks(
-        io,
-        [...taken.stopped(wanted).values()].map((detail) => ({
-            status: 'warn',
-            label: 'port',
-            detail,
-        })),
-    );
+    refuseHeldPorts(io, taken, wanted, port);
     // A running container's port was refused above, so whatever listens here
     // is not Docker publishing this daemon's own port.
     if (requested !== undefined && (await io.hostListens(port))) {
@@ -645,6 +635,37 @@ async function sitePorts(
         );
     }
     return { port, mailpitPort };
+}
+
+/**
+ * Refuses ports a running container holds, and warns of ones a stopped
+ * container would take back. `ghost` is Ghost's among them, for a site; the
+ * shared Caddy has no Ghost, and asks for Caddy's alone.
+ */
+function refuseHeldPorts(
+    io: Io,
+    taken: Awaited<ReturnType<typeof takenPorts>>,
+    wanted: readonly number[],
+    ghost?: number,
+): void {
+    const holders = taken.holders(wanted);
+    if (holders.size > 0) {
+        throw new CliError(
+            `${[...holders.values()].join('\n  ')}\n` +
+                (ghost !== undefined && holders.has(ghost)
+                    ? `  Choose another port for Ghost with --port.`
+                    : '  Caddy needs ports 80 and 443. Free them first.') +
+                '\n  Nothing was stopped. Nothing has been changed.',
+        );
+    }
+    printChecks(
+        io,
+        [...taken.stopped(wanted).values()].map((detail) => ({
+            status: 'warn',
+            label: 'port',
+            detail,
+        })),
+    );
 }
 
 /** The first port no container publishes and, where that can be told, nothing on the host holds. */
@@ -878,9 +899,6 @@ async function startAndVerify({ io, dir, layout }: Site, created: Created) {
 
 // --- The shared Caddy ------------------------------------------------------------
 
-/** The shared Caddy's ACME account, written when --email names one. */
-const ACME_FILE = join('caddy', 'global', 'acme.caddy');
-
 /**
  * `install --infra`: the shared Caddy, alone, in its own directory and
  * project, on a network of its own that each production site installed after
@@ -888,7 +906,7 @@ const ACME_FILE = join('caddy', 'global', 'acme.caddy');
  * its metadata records the stack files, for self-update.
  */
 async function installInfra(target: Target, flags: Flags, requested: Requested): Promise<number> {
-    const { io, context, dir, clone } = target;
+    const { io, context, dir, clone, stack, files } = target;
     const release = releaseOf(requested, io.env);
     const existing = await findSharedCaddy(io);
     if (existing !== null) {
@@ -904,9 +922,8 @@ async function installInfra(target: Target, flags: Flags, requested: Requested):
                 '  directory is a checkout of the repository. Nothing has been changed.',
         );
     }
-    const stack = infraStackDir(io.env);
     await preflight(io, context);
-    await sitePorts(io, INFRA_PROFILE, undefined, false);
+    refuseHeldPorts(io, await takenPorts(io), [PRODUCTION_PORTS.http, PRODUCTION_PORTS.https]);
     const pin = await io.busy('Resolving the manager image', () => managerPin(io, context));
     const project = flags.name ?? INFRA_PROJECT;
     await refuseForeignProject(io, project, dir);
@@ -914,7 +931,7 @@ async function installInfra(target: Target, flags: Flags, requested: Requested):
     const created = new Created(io, context, dir);
     try {
         heading(io, 'Writing the shared Caddy');
-        writePayload(dir, stack, payloadFiles(stack), created);
+        writePayload(dir, stack, files, created);
         ok(io, 'stack files', 'compose.yml and caddy/ from the manager image');
         writeLauncher(dir, io.env, { image: pin, channel: release.channel }, created);
         ok(io, 'ghost-docker', `the launcher, pinned to ${pin}`);

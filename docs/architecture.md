@@ -138,8 +138,11 @@ the site's domains as its aliases on the shared network. The site's routes
 and Caddy files stay in its own directory, so the file inventory, backup,
 restore and `self-update` treat them as a single site's, and nothing is ever
 written in the shared Caddy's directory for a site. Before any write, an
-install refuses a domain another site's Caddy has on the network. A restore
-refuses a backup of such a site on a server with no shared Caddy.
+install or a restore refuses a domain another site's Caddy has on the
+network, and a shared Caddy that is missing or has no container. Nothing
+locks across sites, so verification asks again once the site's Caddy has
+joined (`heldByAnother` in `src/shared.ts`): of two sites started at once,
+the one that joins later finds the other there.
 
 `src/bundle/manifest.ts` defines the migration bundle schema and depends only on
 zod so the exporter can share it. Import policy stays outside that schema.

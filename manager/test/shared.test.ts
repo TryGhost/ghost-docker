@@ -5,7 +5,7 @@
 // several sites on one server tests/e2e/shared-caddy.sh.
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, test } from 'node:test';
 import * as env from '../src/env.ts';
@@ -121,6 +121,37 @@ describe('install --infra', () => {
             result.stderr,
             /port 80 is already in use by the Docker container operators-proxy/,
         );
+        assert.equal(shared.created, null);
+    });
+
+    test('it needs no port for Ghost, however many are taken', async () => {
+        ps = () =>
+            JSON.stringify({ ID: 'c', Service: 'caddy', State: 'running', Health: 'healthy' });
+        h.daemon.containers = [
+            {
+                ...CADDY,
+                Id: 'g',
+                Names: ['/ghosts'],
+                Labels: {},
+                Ports: Array.from({ length: 200 }, (_, index) => ({
+                    PrivatePort: 2368,
+                    PublicPort: 2368 + index,
+                    Type: 'tcp',
+                })),
+            },
+        ];
+        const result = await h.run('install', '--infra');
+        assert.equal(result.code, 0, result.stderr);
+    });
+
+    test('an ACME account already in the directory is kept, and the install refused', async () => {
+        const path = join(h.dir, 'caddy', 'global', 'acme.caddy');
+        mkdirSync(join(h.dir, 'caddy', 'global'), { recursive: true });
+        writeFileSync(path, 'email mine@example.com\n');
+        const result = await h.run('install', '--infra', '--email', 'ops@example.com');
+        assert.equal(result.code, 1);
+        assert.match(result.stderr, /already has caddy\/global\/acme\.caddy/);
+        assert.equal(readFileSync(path, 'utf8'), 'email mine@example.com\n');
         assert.equal(shared.created, null);
     });
 
@@ -486,6 +517,24 @@ describe('a production install on a server with the shared Caddy', () => {
         assert.deepEqual(files(), []);
     });
 
+    test('a network left with no Caddy on it is refused before anything is written', async () => {
+        h.daemon.containers = [];
+        const result = await h.run('install', '--domain', 'example.com', '--no-start');
+        assert.equal(result.code, 1);
+        assert.match(result.stderr, /has no Caddy container: only its network, ghost-ingress/);
+        assert.deepEqual(files(), []);
+    });
+
+    test('a file it would generate is the operator’s if it is there, and is kept', async () => {
+        const path = join(h.dir, 'caddy', 'global', 'shared-caddy.caddy');
+        mkdirSync(join(h.dir, 'caddy', 'global'), { recursive: true });
+        writeFileSync(path, '# mine\n');
+        const result = await h.run('install', '--domain', 'example.com', '--no-start');
+        assert.equal(result.code, 1);
+        assert.match(result.stderr, /already has caddy\/global\/shared-caddy\.caddy/);
+        assert.equal(readFileSync(path, 'utf8'), '# mine\n');
+    });
+
     test('--email is the shared Caddy’s to set', async () => {
         const result = await h.run(
             'install',
@@ -607,6 +656,27 @@ describe('verification', () => {
         const missing = checks.find((check) => check.label === 'shared caddy')!;
         assert.equal(missing.status, 'error');
         assert.match(missing.detail, /this server has none/);
+    });
+
+    test('a domain another site also answers to is an error, whenever it is found', async () => {
+        sharedCaddyEnv();
+        ps = () => running('ghost', 'caddy-internal');
+        h.daemon.https = () => answer;
+        h.daemon.containers = [CADDY, siteCaddy('ghost-other-com', ['example.com'])];
+        const checks = await verifyIngress(h.io(), siteFacts(h.dir, readSettings(h.dir)!));
+        const ingress = checks.find((check) => check.label === 'ingress')!;
+        assert.equal(ingress.status, 'error');
+        assert.match(
+            ingress.detail,
+            /example\.com is already served behind the shared Caddy, by the site ghost-other-com/,
+        );
+        // The site's own Caddy is not another's.
+        h.daemon.containers = [CADDY, siteCaddy('ghost-example-com', ['example.com'])];
+        const own = await verifyIngress(h.io(), siteFacts(h.dir, readSettings(h.dir)!));
+        assert.equal(
+            own.find((check) => check.label === 'ingress'),
+            undefined,
+        );
     });
 });
 

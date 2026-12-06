@@ -2,9 +2,9 @@
 
 `./ghost-docker install --domain` writes this site's routes into
 `caddy/sites/site.caddy`, once. From then on the file is yours, as the nginx
-file Ghost-CLI generated was: the manager never rewrites it. On a server with
-[the shared Caddy](#the-shared-caddy), the routes go into the shared Caddy's
-directory instead, in a file named for the site.
+file Ghost-CLI generated was: the manager never rewrites it. That is so on a
+server with [the shared Caddy](#the-shared-caddy) too: each site behind it
+keeps its routes in its own directory.
 
 ## Layout
 
@@ -139,7 +139,9 @@ certificate, and passes each request, whole, to that site's own Caddy.
   `example.com.ghost.internal`. Nothing else of the site is on that network:
   not Ghost, not MySQL.
 - A name no site has is never passed anywhere: `.ghost.internal` resolves on
-  that network only, and the request is answered `502`.
+  that network only. The shared Caddy obtains no certificate for such a name,
+  so a request for it fails at TLS. A name whose site is down, with its
+  certificate already obtained, is answered `502`.
 
 So installing, changing or removing a site writes nothing in the shared
 Caddy's directory and never reloads or restarts it. After editing a site's
@@ -209,10 +211,14 @@ Caddy only when you would trust them on one server anyway, as with Ghost-CLI.
 
 The shared Caddy's `caddy_data` volume holds every site's certificates.
 
-Two sites cannot share a domain. `install` refuses a domain another site's
-Caddy has, running or stopped. A site taken down with `docker compose down`
-holds no name until it is up again, so do not install another site on its
-domain while you mean to bring it back.
+Two sites cannot share a domain. `install` and `restore` refuse a domain
+another site's Caddy has, running or stopped, before they change anything.
+A site taken down with `docker compose down` holds no name until it is up
+again, so another site can be installed on its domain meanwhile. Whenever a
+site is verified (after an install, a restore or an update, and by `check`),
+a domain another site also holds is an error named `ingress`: an install
+that finds one removes what it created, which is also what happens to the
+later of two installs started at once for one domain.
 
 ### Restarting and updating it
 

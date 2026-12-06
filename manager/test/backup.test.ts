@@ -19,6 +19,7 @@ import { tmpdir } from 'node:os';
 import { createHash } from 'node:crypto';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, test } from 'node:test';
+import { CADDY, fakeShared, sharedApi, siteCaddy, type FakeShared } from './shared-caddy.ts';
 import * as tar from 'tar';
 import { backupId, parseCounts } from '../src/backup.ts';
 import { readBackupManifest } from '../src/backup/manifest.ts';
@@ -1031,6 +1032,54 @@ describe('restore and the overrides', () => {
         assert.equal(result.code, 1);
         assert.match(result.stderr, /belongs to \/srv\/other/);
         assert.deepEqual(composed('down'), []);
+    });
+});
+
+describe('restore of a site behind the shared Caddy', () => {
+    let shared: FakeShared;
+    let root: string;
+
+    beforeEach(async () => {
+        root = await backUp();
+        editBackupEnv(root, (text) =>
+            env.set(
+                env.set(text, 'COMPOSE_PROFILES', 'shared-caddy'),
+                'INGRESS_HOST',
+                'example.com',
+            ),
+        );
+        shared = fakeShared();
+        const rest = h.daemon.api!;
+        const caddy = sharedApi(shared, () => h.daemon.containers ?? []);
+        h.daemon.api = (request) => caddy(request) ?? rest(request);
+        h.daemon.containers = [CADDY];
+        compose.length = 0;
+    });
+
+    const refused = async (pattern: RegExp) => {
+        const result = await h.run('restore', '--yes', root);
+        assert.equal(result.code, 1);
+        assert.match(result.stderr, pattern);
+        assert.match(result.stderr, /Nothing has been changed/);
+        assert.deepEqual(composed('up'), []);
+        assert.deepEqual(composed('down'), []);
+    };
+
+    test('a server with no shared Caddy is refused before anything changes', async () => {
+        shared.exists = false;
+        await refused(/a site behind the shared Caddy, and this server has none/);
+    });
+
+    test('so is one whose network is left with no Caddy on it', async () => {
+        h.daemon.containers = [];
+        await refused(/the shared Caddy in \/srv\/caddy has no Caddy container/);
+    });
+
+    test('so is a domain another site has taken since the backup', async () => {
+        h.daemon.containers = [CADDY, siteCaddy('ghost-newer', ['example.com'])];
+        await refused(
+            /example\.com is already served behind the shared Caddy, by the site ghost-newer/,
+        );
     });
 });
 
