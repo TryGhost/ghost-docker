@@ -322,6 +322,10 @@ const resolvedService = z.looseObject({
     environment: z.record(z.string(), z.union([z.string(), z.null()])).optional(),
     volumes: z.array(resolvedMount).default([]),
     labels: z.record(z.string(), z.string()).default({}),
+    // By network; null for one joined with no settings.
+    networks: z
+        .record(z.string(), z.looseObject({ aliases: z.array(z.string()).default([]) }).nullable())
+        .default({}),
 });
 
 const resolvedProject = z.looseObject({

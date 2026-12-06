@@ -39,6 +39,8 @@ export interface ResolvedService {
     readonly image: string | null;
     readonly mounts: readonly Mount[];
     readonly lifecycle: Lifecycle;
+    /** Every name it is given on its networks, an override's included. */
+    readonly aliases: readonly string[];
 }
 
 export interface ResolvedSite {
@@ -89,6 +91,9 @@ export async function resolveConfig(
             })),
             lifecycle:
                 definition.labels[LIFECYCLE_LABEL] === 'one-shot' ? 'one-shot' : 'long-running',
+            aliases: Object.values(definition.networks).flatMap(
+                (network) => network?.aliases ?? [],
+            ),
         };
     }
     const files = inputs?.files ?? siteComposeFiles(dir);

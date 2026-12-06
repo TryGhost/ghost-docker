@@ -88,6 +88,21 @@ export function refuseWithoutContainer(shared: SharedCaddy): void {
     }
 }
 
+/**
+ * The domains among a Caddy's names on the shared network: the site's own,
+ * and any an override adds (docs/caddy.md). What Compose resolves or Docker
+ * reports is asked, not the site's settings, which know only the first two.
+ */
+export const ingressDomains = (names: readonly string[]): string[] => [
+    ...new Set(
+        names
+            .map((name) => name.toLowerCase())
+            .filter((name) => name.endsWith(INGRESS_SUFFIX))
+            .map((name) => name.slice(0, -INGRESS_SUFFIX.length))
+            .filter((domain) => domain !== ''),
+    ),
+];
+
 /** Another site's Caddy answering to some of a site's domains on the shared network. */
 export interface Holder {
     readonly domains: readonly string[];

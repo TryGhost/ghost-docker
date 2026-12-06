@@ -678,6 +678,30 @@ describe('verification', () => {
             undefined,
         );
     });
+    test('a name its override adds is asked about too, as Docker has it', async () => {
+        sharedCaddyEnv();
+        ps = () =>
+            ['ghost', 'caddy-internal']
+                .map((Service) =>
+                    JSON.stringify({
+                        ID: Service === 'ghost' ? 'ghost' : 'caddy-of-ghost-example-com',
+                        Service,
+                        State: 'running',
+                        Health: 'healthy',
+                    }),
+                )
+                .join('\n');
+        h.daemon.https = () => answer;
+        h.daemon.containers = [
+            CADDY,
+            siteCaddy('ghost-example-com', ['example.com', 'www.example.com']),
+            siteCaddy('ghost-other-com', ['www.example.com']),
+        ];
+        const checks = await verifyIngress(h.io(), siteFacts(h.dir, readSettings(h.dir)!));
+        const ingress = checks.find((check) => check.label === 'ingress')!;
+        assert.equal(ingress?.status, 'error');
+        assert.match(ingress.detail, /www\.example\.com is already served/);
+    });
 });
 
 describe('list', () => {

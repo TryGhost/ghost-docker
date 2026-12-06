@@ -5,11 +5,18 @@
 // manager loopback is not host loopback. See docs/architecture.md#verification-and-service-access.
 import { ServiceUnreachable, type HttpsAnswer } from './clients.ts';
 import { composePs, type ServiceState } from './compose.ts';
+import { inspectContainer } from './docker/client.ts';
 import type { Io } from './io.ts';
 import { NetworkUnavailable, type SiteNetwork } from './network.ts';
 import { CliError } from './errors.ts';
 import { failed, heading, printChecks, type Check } from './report.ts';
-import { describeHolder, findSharedCaddy, heldByAnother, INGRESS_NETWORK } from './shared.ts';
+import {
+    describeHolder,
+    findSharedCaddy,
+    heldByAnother,
+    ingressDomains,
+    INGRESS_NETWORK,
+} from './shared.ts';
 import {
     hasProfile,
     caddyServiceOf,
@@ -18,6 +25,7 @@ import {
     readSettings,
     siteFacts,
     type SiteFacts,
+    INTERNAL_CADDY,
 } from './site.ts';
 
 const describeState = (state: ServiceState | undefined): string =>
@@ -213,7 +221,9 @@ export async function verifyIngress(
     // Behind the shared Caddy, the site's own Caddy serves it, and the shared
     // one, in another project, is what the site is asked through.
     const shared =
-        site.layout === SHARED_CADDY_PROFILE ? await sharedCaddyOf(io, site, checks) : null;
+        site.layout === SHARED_CADDY_PROFILE
+            ? await sharedCaddyOf(io, site, state(INTERNAL_CADDY), checks)
+            : null;
     const caddy = shared === null ? state('caddy') : shared.state;
     if (production) {
         checks.push(
@@ -325,6 +335,7 @@ const healthOf = (status: string): string =>
 async function sharedCaddyOf(
     io: Io,
     site: SiteFacts,
+    caddy: ServiceState | undefined,
     checks: Check[],
 ): Promise<{ state: ServiceState | undefined } | null> {
     const shared = await findSharedCaddy(io);
@@ -339,11 +350,16 @@ async function sharedCaddyOf(
     }
     // Checked again now that this site's Caddy has joined: a site started at
     // the same time, or while this one was down, may hold the same names.
+    // Its Caddy's names as Docker has them, which an override may add to.
+    const own = caddy === undefined ? null : await inspectContainer(io.docker, caddy.ID);
+    const held = own?.endpoints.find((endpoint) => endpoint.network === shared.network)?.names;
     const holder = await heldByAnother(
         io,
         shared.network,
         site.settings.get('COMPOSE_PROJECT_NAME') ?? '',
-        [site.domain, site.adminDomain].filter(Boolean),
+        [...new Set([site.domain, site.adminDomain, ...ingressDomains(held ?? [])])].filter(
+            Boolean,
+        ),
     );
     if (holder !== null) {
         checks.push(
