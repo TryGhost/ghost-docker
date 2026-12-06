@@ -378,6 +378,22 @@ describe('importing a local site', () => {
         assert.doesNotMatch(result.stdout + result.stderr, /pa\$\$word/);
     });
 
+    test('a local copy turns off new-device verification, unless the source set it', async () => {
+        const plain = await install('--import', bundle(local('mysql-data')), '--no-start');
+        assert.equal(plain.code, 0, plain.stderr);
+        assert.equal(ghostSetting('security__staffDeviceVerification'), 'false');
+    });
+
+    test("the source's own new-device verification setting is carried, once", async () => {
+        const manifest = local('mysql-data');
+        manifest.config = { ...manifest.config, security__staffDeviceVerification: 'true' };
+        const result = await install('--import', bundle(manifest), '--no-start');
+        assert.equal(result.code, 0, result.stderr);
+        assert.equal(ghostSetting('security__staffDeviceVerification'), 'true');
+        const keys = env.keys(readFileSync(join(h.dir, 'ghost.env'), 'utf8'));
+        assert.equal(keys.length, new Set(keys).size);
+    });
+
     test('with Mailpit, the source mail transport is replaced and its sender kept', async () => {
         const result = await install(
             '--import',

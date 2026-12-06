@@ -62,7 +62,7 @@ ghost-docker install --infra [--name NAME] [--channel stable|beta | --release vX
 
 | Option | Meaning |
 | --- | --- |
-| `--local` | Ghost and MySQL on `127.0.0.1:PORT`, for development. |
+| `--local` | Ghost and MySQL on `127.0.0.1:PORT`, for development. Staff sign in from a new browser without an emailed code (`security__staffDeviceVerification=false` in `ghost.env`). |
 | `--domain DOMAIN` | A production site: Ghost, MySQL and Caddy with HTTPS on `DOMAIN`. Asked for at a terminal when omitted. |
 | `--admin-domain DOMAIN` | A separate Ghost Admin domain. Production only. |
 | `--email EMAIL` | The email Caddy registers with Let's Encrypt, which sends expiry notices to it. Production only; optional. |
@@ -150,6 +150,8 @@ Good to know:
 - **Import bundles you made.** Their database and themes become your site.
 - **Mail settings come with it.** A local site imported with `--with mailpit`
   sends its mail to Mailpit instead; that is the only `--with` an import takes.
+- **Staff sign in without a device code.** A local copy turns off Ghost's
+  new-device verification in `ghost.env`, unless the source sets it.
 - **The bundle holds secrets.** Remove it once you no longer need it.
 - A SQLite site exported with `--sqlite-format portable` brings no database:
   you create the owner and import the content and members in Ghost Admin. See

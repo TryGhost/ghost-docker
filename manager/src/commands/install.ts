@@ -755,7 +755,17 @@ async function writeGhostEnv(
     // with Mailpit, without the source's mail transport.
     const carried = await importing?.ghostEnv(mailpit);
     created.file(path);
-    atomicWrite(path, ghostEnvTemplate(project, intent.services) + (carried?.text ?? ''), PRIVATE);
+    const text = carried?.text ?? '';
+    atomicWrite(
+        path,
+        ghostEnvTemplate(
+            project,
+            intent.mode,
+            intent.services,
+            new Set(Object.keys(env.toRecord(text))),
+        ) + text,
+        PRIVATE,
+    );
     ok(io, GHOST_ENV_FILE, carried?.detail ?? 'Ghost application settings');
     for (const { key, reason } of carried?.skipped ?? []) {
         note(io, 'not carried', `${key}: ${reason}`);
@@ -1149,9 +1159,15 @@ function printSummary(site: Site, importing: Importing | null) {
  * Written fresh rather than copied from the example, whose SMTP block is a
  * placeholder: a site shipping with smtp.example.com fails to send mail in a
  * way that looks like a Ghost bug. With Mailpit, mail goes to it; the
- * operator owns these lines afterwards.
+ * operator owns these lines afterwards. A key in `carried`, the source
+ * site's own settings that follow, is left to them.
  */
-export function ghostEnvTemplate(project: string, services: readonly string[]): string {
+export function ghostEnvTemplate(
+    project: string,
+    mode: SiteMode,
+    services: readonly string[],
+    carried: ReadonlySet<string> = new Set(),
+): string {
     const mailpit = services.includes('mailpit');
     return [
         `# Ghost application settings for ${project}; see ghost.env.example.`,
@@ -1162,6 +1178,14 @@ export function ghostEnvTemplate(project: string, services: readonly string[]): 
         '',
         // ActivityPub (and analytics, added later) need Ghost's public API.
         ...(services.includes('activitypub') ? [env.serialize('labs__publicAPI', 'true')] : []),
+        // The image's config.development.json is its production config, which
+        // turns new-device verification on, so NODE_ENV=development does not
+        // turn it off as Ghost's own development config does. Signing in from
+        // a second browser would then email a code that, without Mailpit,
+        // never arrives.
+        ...(mode === 'local' && !carried.has(LOCAL_DEVICE_VERIFICATION[0])
+            ? [env.serialize(...LOCAL_DEVICE_VERIFICATION)]
+            : []),
         ...(mailpit ? mailpitMail(project).map(([key, value]) => env.serialize(key, value)) : []),
         // Set whatever the Ghost: one without the upgrade adapter type never
         // loads it, and one updated to a Ghost with it then uses it.
@@ -1171,6 +1195,12 @@ export function ghostEnvTemplate(project: string, services: readonly string[]): 
         '',
     ].join('\n');
 }
+
+/** A local site's staff sign in without a code emailed to each new device. */
+export const LOCAL_DEVICE_VERIFICATION: [string, string] = [
+    'security__staffDeviceVerification',
+    'false',
+];
 
 /** Ghost's SMTP settings for the site's own Mailpit, by its unique alias. */
 export const mailpitMail = (project: string): [string, string][] => [
