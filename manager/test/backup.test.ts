@@ -1075,6 +1075,13 @@ describe('restore of a site behind the shared Caddy', () => {
         await refused(/the shared Caddy in \/srv\/caddy has no Caddy container/);
     });
 
+    test('so is one whose Caddy is stopped, or not healthy', async () => {
+        h.daemon.containers = [{ ...CADDY, State: 'exited', Status: 'Exited (0) 2 minutes ago' }];
+        await refused(/the shared Caddy in \/srv\/caddy is not serving: .* is exited/);
+        h.daemon.containers = [{ ...CADDY, Status: 'Up 2 minutes (unhealthy)' }];
+        await refused(/the shared Caddy in \/srv\/caddy is not serving: .* is running, unhealthy/);
+    });
+
     test('so is a name its override adds, as Compose resolves the backup', async () => {
         const run = h.daemon.composeRun!;
         h.daemon.composeRun = (args, ...rest) => {

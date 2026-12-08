@@ -149,18 +149,26 @@ test('a name no site has gets no certificate', async () => {
 
 test('a domain another site answers to is refused; a free one, or its own, is not', async () => {
     await assert.rejects(
-        refuseTaken(io, shared, named('echo'), ['other.test', 'DELTA.test']),
+        refuseTaken(io, shared, { project: named('echo'), dir: '/srv/echo' }, [
+            'other.test',
+            'DELTA.test',
+        ]),
         (error: unknown) =>
             error instanceof CliError &&
             /delta\.test is already served behind the shared Caddy/.test(error.message),
     );
-    await refuseTaken(io, shared, named('echo'), ['echo.test']);
-    await refuseTaken(io, shared, delta.project, ['delta.test']);
+    await refuseTaken(io, shared, { project: named('echo'), dir: '/srv/echo' }, ['echo.test']);
+    await refuseTaken(io, shared, delta, ['delta.test']);
+    // The same project name from another directory is another site.
+    await assert.rejects(
+        refuseTaken(io, shared, { project: delta.project, dir: '/srv/elsewhere' }, ['delta.test']),
+        CliError,
+    );
 });
 
 test('a site taken down frees its domain, with nothing done to the shared Caddy', async () => {
     assert.ok((await delta.down()).ok);
-    await refuseTaken(io, shared, named('echo'), ['delta.test']);
+    await refuseTaken(io, shared, { project: named('echo'), dir: '/srv/echo' }, ['delta.test']);
     // Its certificate is still held; there is no site to pass the request to.
     assert.equal((await ask('delta.test', 1)).status, 502);
     // The same container, never restarted.

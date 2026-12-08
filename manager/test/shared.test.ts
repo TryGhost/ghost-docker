@@ -8,9 +8,11 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, test } from 'node:test';
+import { ServiceUnreachable } from '../src/clients.ts';
 import * as env from '../src/env.ts';
 import { infraStackDir, payloadFiles } from '../src/payload.ts';
 import { layoutOf, readSettings, siteFacts, siteMode } from '../src/site.ts';
+import { failed as failedChecks } from '../src/report.ts';
 import { verifyIngress } from '../src/verify.ts';
 import { failed, harness, ok, type Harness } from './helpers.ts';
 import { CADDY, fakeShared, sharedApi, siteCaddy, type FakeShared } from './shared-caddy.ts';
@@ -517,6 +519,62 @@ describe('a production install on a server with the shared Caddy', () => {
         assert.deepEqual(files(), []);
     });
 
+    // Two installations for one domain choose one project name, and Compose
+    // takes containers by that name alone.
+    describe('started while another directory installs the same domain', () => {
+        const theirs = siteCaddy('ghost-example-com', ['example.com']);
+        const during = (step: string, then: () => ReturnType<typeof ok> = () => ok('')) => {
+            h.daemon.composeRun = (args) => {
+                compose.push(args);
+                if (args[0] === step) {
+                    h.daemon.containers = [CADDY, theirs];
+                    return then();
+                }
+                return ok(args[0] === 'config' ? '{"services":{"ghost":{"environment":{}}}}' : '');
+            };
+        };
+        const calls = () => compose.map((args) => args[0]);
+
+        test('the other’s containers, there by the time this one starts, are not started over', async () => {
+            during('config');
+            const result = await h.run('install', '--domain', 'example.com');
+            assert.equal(result.code, 1);
+            assert.match(
+                result.stderr,
+                /the Compose project ghost-example-com belongs to \/srv\/ghost-example-com/,
+            );
+            assert.ok(!calls().includes('up'), calls().join(' '));
+            assert.ok(!calls().includes('down'), calls().join(' '));
+            assert.deepEqual(files(), []);
+        });
+
+        test('nor taken down when this one fails after both started', async () => {
+            during('up', () => failed(1, 'network ghost-example-com_ghost_network exists'));
+            const result = await h.run('install', '--domain', 'example.com');
+            assert.equal(result.code, 1);
+            assert.ok(!calls().includes('down'), calls().join(' '));
+            assert.match(
+                result.stderr,
+                /the project's containers, left as they are: the Compose project ghost-example-com belongs to \/srv\/ghost-example-com/,
+            );
+        });
+    });
+
+    for (const [what, container] of [
+        ['stopped', { ...CADDY, State: 'exited', Status: 'Exited (0) 2 minutes ago' }],
+        ['not healthy', { ...CADDY, Status: 'Up 2 minutes (unhealthy)' }],
+    ] as const) {
+        test(`a shared Caddy that is ${what} is refused before anything is written`, async () => {
+            h.daemon.containers = [container];
+            const result = await h.run('install', '--domain', 'example.com');
+            assert.equal(result.code, 1);
+            assert.match(result.stderr, /the shared Caddy in \/srv\/caddy is not serving/);
+            assert.match(result.stderr, /Nothing has been changed/);
+            assert.deepEqual(compose, []);
+            assert.deepEqual(files(), []);
+        });
+    }
+
     test('a network left with no Caddy on it is refused before anything is written', async () => {
         h.daemon.containers = [];
         const result = await h.run('install', '--domain', 'example.com', '--no-start');
@@ -671,13 +729,44 @@ describe('verification', () => {
             /example\.com is already served behind the shared Caddy, by the site ghost-other-com/,
         );
         // The site's own Caddy is not another's.
-        h.daemon.containers = [CADDY, siteCaddy('ghost-example-com', ['example.com'])];
+        h.daemon.containers = [
+            CADDY,
+            siteCaddy('ghost-example-com', ['example.com'], 'running', h.dir),
+        ];
         const own = await verifyIngress(h.io(), siteFacts(h.dir, readSettings(h.dir)!));
         assert.equal(
             own.find((check) => check.label === 'ingress'),
             undefined,
         );
+        // One of the same project made in another directory is: two
+        // installations for one domain choose one project name.
+        h.daemon.containers = [CADDY, siteCaddy('ghost-example-com', ['example.com'])];
+        const twin = await verifyIngress(h.io(), siteFacts(h.dir, readSettings(h.dir)!));
+        assert.equal(twin.find((check) => check.label === 'ingress')?.status, 'error');
     });
+    test('a handshake still waiting for the certificate is pending, not a failure', async () => {
+        sharedCaddyEnv();
+        ps = () => running('ghost', 'caddy-internal');
+        const timedOut = (reached: 'connect' | 'tls' | 'http') =>
+            new ServiceUnreachable('timeout', 'no answer within 10 s', { reached });
+        const https = async (reached: 'connect' | 'tls' | 'http') => {
+            h.daemon.https = () => timedOut(reached);
+            const checks = await verifyIngress(h.io(), siteFacts(h.dir, readSettings(h.dir)!));
+            return { checks, https: checks.find((check) => check.label === 'https')! };
+        };
+        // The shared Caddy obtains the certificate during the handshake.
+        const waiting = await https('tls');
+        assert.equal(waiting.https.status, 'note');
+        assert.match(
+            waiting.https.detail,
+            /^pending: the shared Caddy is still obtaining a certificate for example\.com/,
+        );
+        assert.equal(failedChecks(waiting.checks), false);
+        // Nothing listening, or a session and then silence, is not that.
+        assert.equal((await https('connect')).https.status, 'error');
+        assert.equal((await https('http')).https.status, 'error');
+    });
+
     test('a name its override adds is asked about too, as Docker has it', async () => {
         sharedCaddyEnv();
         ps = () =>
@@ -694,7 +783,7 @@ describe('verification', () => {
         h.daemon.https = () => answer;
         h.daemon.containers = [
             CADDY,
-            siteCaddy('ghost-example-com', ['example.com', 'www.example.com']),
+            siteCaddy('ghost-example-com', ['example.com', 'www.example.com'], 'running', h.dir),
             siteCaddy('ghost-other-com', ['www.example.com']),
         ];
         const checks = await verifyIngress(h.io(), siteFacts(h.dir, readSettings(h.dir)!));

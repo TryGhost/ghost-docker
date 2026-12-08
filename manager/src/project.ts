@@ -86,6 +86,12 @@ export async function knownProjects(io: Io): Promise<Set<string>> {
     return new Set(containers.map((container) => container.labels[PROJECT_LABEL] ?? ''));
 }
 
+/** Whether a container's labels say another directory than `dir` made it. */
+export const madeElsewhere = (labels: Readonly<Record<string, string>>, dir: string): boolean => {
+    const owner = labels[WORKING_DIR_LABEL];
+    return owner !== undefined && owner.replace(/\/+$/, '') !== dir;
+};
+
 /** Why `project` cannot be used from `dir`, or null when no other directory's containers have it. */
 export async function foreignProject(io: Io, project: string, dir: string): Promise<string | null> {
     const containers = await listContainers(io.docker, {
@@ -94,9 +100,8 @@ export async function foreignProject(io: Io, project: string, dir: string): Prom
     });
     const foreign = new Set<string>();
     for (const container of containers) {
-        const owner = container.labels[WORKING_DIR_LABEL];
-        if (owner !== undefined && owner.replace(/\/+$/, '') !== dir) {
-            foreign.add(owner);
+        if (madeElsewhere(container.labels, dir)) {
+            foreign.add(container.labels[WORKING_DIR_LABEL]!);
         }
     }
     if (foreign.size === 0) {

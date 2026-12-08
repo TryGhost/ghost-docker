@@ -67,7 +67,7 @@ import {
     INFRA_PROJECT_LABEL,
     INGRESS_NETWORK,
     refuseTaken,
-    refuseWithoutContainer,
+    refuseNotServing,
     type SharedCaddy,
 } from '../shared.ts';
 import { takenPorts } from '../ports.ts';
@@ -527,7 +527,7 @@ async function prepare(
     // installed behind it.
     const shared = intent.layout === 'production' ? await findSharedCaddy(io) : null;
     if (shared !== null) {
-        refuseWithoutContainer(shared);
+        refuseNotServing(shared);
         if (flags.email !== undefined) {
             throw new UsageError(
                 `--email is the ACME account of the Caddy that obtains certificates, which for this site is\n` +
@@ -562,7 +562,12 @@ async function prepare(
     // directory may already have either.
     await refuseForeignProject(io, project, dir);
     if (shared !== null) {
-        await refuseTaken(io, shared, project, [intent.domain, intent.adminDomain].filter(Boolean));
+        await refuseTaken(
+            io,
+            shared,
+            { project, dir },
+            [intent.domain, intent.adminDomain].filter(Boolean),
+        );
     }
 
     const production = intent.mode === 'production';
@@ -879,8 +884,13 @@ function writeSiteMetadata(site: Site, created: Created) {
     ok(io, META_FILE, 'installation metadata');
 }
 
-async function startAndVerify({ io, dir, layout }: Site, created: Created) {
+async function startAndVerify({ io, dir, layout, project }: Site, created: Created) {
     heading(io, 'Starting the services');
+    // Asked again where the name is first used: resolving and writing took a
+    // while, and another directory's installation may have started containers
+    // under it since (two installations for one domain choose one name).
+    // Nothing of this project is this installation's yet, so nothing is taken down.
+    await refuseForeignProject(io, project, dir);
     created.project = true;
     await upAndWait(
         io,
@@ -998,6 +1008,8 @@ async function installInfra(target: Target, flags: Flags, requested: Requested):
             io.stdout('\nNot starting: --no-start was given.\n');
         } else {
             heading(io, 'Starting the shared Caddy');
+            // As for a site (startAndVerify): asked again where the name is first used.
+            await refuseForeignProject(io, project, dir);
             created.project = true;
             await upAndWait(
                 io,

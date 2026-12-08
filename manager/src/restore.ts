@@ -54,7 +54,7 @@ import {
     findSharedCaddy,
     ingressDomains,
     refuseTaken as refuseTakenDomains,
-    refuseWithoutContainer,
+    refuseNotServing,
 } from './shared.ts';
 import { verifySite } from './verify.ts';
 
@@ -91,7 +91,7 @@ export async function restoreSite({ io, context, root, yes }: RestoreInput): Pro
         await refuseOtherCommit(io, dir, manifest);
     }
     const resolved = await refuseOtherConfiguration(io, root, dir, manifest);
-    await refuseWithoutSharedCaddy(io, root, resolved);
+    await refuseWithoutSharedCaddy(io, root, dir, resolved);
     if (existsSync(join(dir, RESTORE_DIR))) {
         throw new CliError(
             `${join(dir, RESTORE_DIR)} is left from a restore that did not finish, and holds the site as\n` +
@@ -339,13 +339,14 @@ function restoredEnv(text: string, dir: string, manifest: BackupManifest): strin
 /**
  * A site that was behind the shared Caddy is restored behind one: its own
  * Caddy publishes no port and joins the shared Caddy's network, which must
- * exist, with the shared Caddy on it. Its domains must be no other site's
+ * exist, with the shared Caddy serving on it. Its domains must be no other site's
  * there: one installed for them since the backup would share their names
  * with this one, and be answered with either.
  */
 async function refuseWithoutSharedCaddy(
     io: Io,
     root: string,
+    dir: string,
     resolved: ResolvedSite,
 ): Promise<void> {
     const settings = env.toRecord(readIfExists(join(root, SITE_FILES_DIR, ENV_FILE)) ?? '');
@@ -360,7 +361,7 @@ async function refuseWithoutSharedCaddy(
                 '  (docs/caddy.md#the-shared-caddy). Nothing has been changed.',
         );
     }
-    refuseWithoutContainer(shared);
+    refuseNotServing(shared);
     // Every name the restored Caddy would hold, as Compose resolves the
     // backup's files: an override's are among them.
     const names = [
@@ -371,7 +372,7 @@ async function refuseWithoutSharedCaddy(
             ...ingressDomains(resolved.services[INTERNAL_CADDY]?.aliases ?? []),
         ]),
     ];
-    await refuseTakenDomains(io, shared, resolved.project, names);
+    await refuseTakenDomains(io, shared, { project: resolved.project, dir }, names);
 }
 
 async function refuseOtherConfiguration(

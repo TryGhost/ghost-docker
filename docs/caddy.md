@@ -174,6 +174,10 @@ The shared Caddy obtains a site's certificate when its domain is first asked
 for, not when the site is installed: the first request waits a few seconds
 for it. It obtains one only for a name a site's Caddy answers to on
 `ghost-ingress`, so a stranger pointing a domain at the server gets none.
+An install or a restore asks for the domain itself when it verifies the
+site. A certificate that takes longer than that request waits, as one does
+whose DNS does not reach the server yet, is reported as **pending**, and the
+site is left installed; `check` reports the change.
 
 The ACME account is the shared Caddy's, for every site: `install --infra
 --email` writes it to `caddy/global/acme.caddy` in its directory, and other
@@ -211,6 +215,10 @@ Caddy only when you would trust them on one server anyway, as with Ghost-CLI.
 
 The shared Caddy's `caddy_data` volume holds every site's certificates.
 
+A site goes behind the shared Caddy only while it serves: `install` and
+`restore` refuse, before they change anything, one that is stopped or not
+healthy. Start it in its directory first.
+
 Two sites cannot share a domain. `install` and `restore` refuse a domain
 another site's Caddy has, running or stopped, before they change anything.
 A site taken down with `docker compose down` holds no name until it is up
@@ -220,7 +228,10 @@ a domain another site also holds is an error named `ingress`, and an
 install that finds one removes what it created. So two installs started at
 once for one domain are never both left serving it: an install that
 succeeded is still on the network when the other is verified. Which of the
-two is removed is not decided by which started first, and both can be. An
+two is removed is not decided by which started first, and both can be. Two
+such installs choose the same project name, by which Compose takes
+containers: each asks again whose the name is just before it starts, and an
+install that fails removes no container another directory made. An
 install with `--no-start` starts and verifies nothing, so this holds for it
 only from its first `check`. A name added in `compose.override.yml` is
 checked like the site's own.

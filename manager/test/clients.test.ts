@@ -230,3 +230,31 @@ test('a refused sign-in is an error naming the refusal, and leaves no socket', a
     assert.deepEqual(await sql.query('DO 1'), []);
     await sql.close();
 });
+
+test('an HTTPS request that times out says how far it had got', async () => {
+    // Accepts, and never answers the handshake: a Caddy obtaining a certificate.
+    const held: Socket[] = [];
+    const silent = createServer((socket) => held.push(socket));
+    silent.listen(0, '127.0.0.1');
+    await once(silent, 'listening');
+    const { port } = silent.address() as { port: number };
+    try {
+        await assert.rejects(
+            nodeClients.https({
+                host: '127.0.0.1',
+                port,
+                servername: 'example.com',
+                path: '/',
+                timeoutMs: 100,
+            }),
+            (error) =>
+                error instanceof ServiceUnreachable &&
+                error.stage === 'timeout' &&
+                error.reached === 'tls' &&
+                /no answer within/.test(error.message),
+        );
+    } finally {
+        held.forEach((socket) => socket.destroy());
+        silent.close();
+    }
+});

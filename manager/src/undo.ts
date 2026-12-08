@@ -14,7 +14,8 @@ import { atomicWrite, PRIVATE, readIfExists } from './fs.ts';
 import type { Io } from './io.ts';
 import type { Written } from './payload.ts';
 import { removeNetwork } from './docker/client.ts';
-import { DATA_DIRS, ENV_FILE, GHOST_ENV_FILE, META_FILE } from './site.ts';
+import { foreignProject } from './project.ts';
+import { DATA_DIRS, ENV_FILE, GHOST_ENV_FILE, META_FILE, readSettings } from './site.ts';
 
 const journalSchema = z.object({
     files: z.array(z.string().startsWith('/')),
@@ -93,7 +94,13 @@ export class Created implements Written {
 
     async remove(): Promise<string[]> {
         const leftovers: string[] = [];
-        if (this.project) {
+        // Compose takes a project's containers by its name alone. Ones another
+        // directory made under this name, as an installation started at the
+        // same time for the same domain does, are that site's: left alone.
+        const foreign = this.project ? await this.foreign() : null;
+        if (foreign !== null) {
+            leftovers.push(`the project's containers, left as they are: ${foreign}`);
+        } else if (this.project) {
             // Every profile, so whatever was started is found; the .env it
             // interpolates is still in place.
             const down = await composeDown(this.io, this.dir, {
@@ -134,6 +141,12 @@ export class Created implements Written {
             }
         }
         return leftovers;
+    }
+
+    /** Why the project's containers are not this directory's to remove, or null when they are. */
+    private async foreign(): Promise<string | null> {
+        const project = readSettings(this.dir)?.get('COMPOSE_PROJECT_NAME') ?? '';
+        return project === '' ? null : foreignProject(this.io, project, this.dir);
     }
 
     /** MySQL's data directory belongs to MySQL's user once it has run (asroot.ts). */

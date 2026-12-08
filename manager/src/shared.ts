@@ -19,7 +19,7 @@ import {
     type ContainerFacts,
 } from './docker/client.ts';
 import type { Io } from './io.ts';
-import { PROJECT_LABEL, WORKING_DIR_LABEL } from './project.ts';
+import { madeElsewhere, PROJECT_LABEL, WORKING_DIR_LABEL } from './project.ts';
 import { INTERNAL_CADDY } from './site.ts';
 
 /** The shared Caddy's network. One per daemon, as 80 and 443 are. */
@@ -73,17 +73,38 @@ export async function findSharedCaddy(io: Io): Promise<SharedCaddy | null> {
 export const describeShared = (shared: SharedCaddy): string =>
     `the shared Caddy${shared.dir ? ` in ${shared.dir}` : ''}`;
 
+/** The health Docker reports in a container's status: `Up 2 minutes (healthy)`. */
+export const healthOf = (status: string): string =>
+    /\(healthy\)/.test(status)
+        ? 'healthy'
+        : /\(unhealthy\)/.test(status)
+          ? 'unhealthy'
+          : /\(health: starting\)/.test(status)
+            ? 'starting'
+            : '';
+
 /**
- * A network left with no Caddy on it is not a shared Caddy a site can go
- * behind: nothing would serve the site. Refused before anything is written,
- * wherever a site is about to join it.
+ * A site can go behind the shared Caddy only while it serves: a network left
+ * with no Caddy on it, or one that is stopped or not healthy, would serve
+ * nothing, and the site's verification would fail after it had been written
+ * or, in a restore, after its data had been replaced. Refused before anything
+ * changes, wherever a site is about to join it.
  */
-export function refuseWithoutContainer(shared: SharedCaddy): void {
-    if (shared.container === null) {
+export function refuseNotServing(shared: SharedCaddy): void {
+    const { container } = shared;
+    if (container === null) {
         throw new CliError(
             `${describeShared(shared)} has no Caddy container: only its network, ${shared.network}, is left.\n` +
                 '  Start it first, in its directory (docker compose up -d), or, if it is gone for good,\n' +
                 `  remove the network: docker network rm ${shared.network}. Nothing has been changed.`,
+        );
+    }
+    const health = healthOf(container.status);
+    if (container.state !== 'running' || health !== 'healthy') {
+        throw new CliError(
+            `${describeShared(shared)} is not serving: its container ${container.name} is ${[container.state, health].filter(Boolean).join(', ')}.\n` +
+                '  Start it first, in its directory (docker compose up -d), and see what it says with\n' +
+                '  docker compose logs caddy. Nothing has been changed.',
         );
     }
 }
@@ -111,11 +132,19 @@ export interface Holder {
     readonly dir: string | undefined;
 }
 
+/** A site as the daemon tells one from another: its project, made in its directory. */
+export interface Asking {
+    readonly project: string;
+    readonly dir: string;
+}
+
 /**
  * The other site, if any, whose Caddy answers on the shared network to one of
  * `domains`. Docker attaches both and answers the name with either, so a
  * domain is one site's. Every site's Caddy counts, running or not; one taken
- * down with `docker compose down` holds no name until it is up.
+ * down with `docker compose down` holds no name until it is up. A Caddy of
+ * the same project made in another directory is another site's: two
+ * installations for one domain choose one project name.
  *
  * Asked before a site is written (refuseTaken) and again once its Caddy has
  * joined (verify.ts). Two sites started at once cannot both pass that: one
@@ -125,7 +154,7 @@ export interface Holder {
 export async function heldByAnother(
     io: Io,
     network: string,
-    project: string,
+    { project, dir }: Asking,
     domains: readonly string[],
 ): Promise<Holder | null> {
     const wanted = new Map(
@@ -138,7 +167,10 @@ export async function heldByAnother(
             all: true,
             labels: [`${SERVICE_LABEL}=${INTERNAL_CADDY}`],
         })
-    ).filter((container) => container.labels[PROJECT_LABEL] !== project);
+    ).filter(
+        (container) =>
+            container.labels[PROJECT_LABEL] !== project || madeElsewhere(container.labels, dir),
+    );
     for (const container of others) {
         const detail = await inspectContainer(io.docker, container.id);
         const names =
@@ -166,10 +198,10 @@ export const describeHolder = ({ domains, project, dir }: Holder): string =>
 export async function refuseTaken(
     io: Io,
     shared: SharedCaddy,
-    project: string,
+    asking: Asking,
     domains: readonly string[],
 ): Promise<void> {
-    const holder = await heldByAnother(io, shared.network, project, domains);
+    const holder = await heldByAnother(io, shared.network, asking, domains);
     if (holder !== null) {
         throw new CliError(
             `${describeHolder(holder)}. Two sites cannot share a domain. Nothing has been changed.`,

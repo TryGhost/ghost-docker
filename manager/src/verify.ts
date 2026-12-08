@@ -13,6 +13,7 @@ import { failed, heading, printChecks, type Check } from './report.ts';
 import {
     describeHolder,
     findSharedCaddy,
+    healthOf,
     heldByAnother,
     ingressDomains,
     INGRESS_NETWORK,
@@ -115,6 +116,7 @@ async function https(
     name: string,
     expected: string,
     adminElsewhere: string | null,
+    onDemand: boolean,
 ): Promise<Check> {
     const address = network.address('caddy');
     const pending = (reason: string): Check => ({
@@ -140,6 +142,20 @@ async function https(
         // certificate to offer for the name.
         if (failure instanceof ServiceUnreachable && failure.stage === 'tls') {
             return pending(`Caddy has no certificate for ${name} yet (the TLS handshake fails)`);
+        }
+        // The shared Caddy obtains a certificate during the first handshake
+        // for a name, which waits for it: longer than this asks for, when
+        // the CA is slow or the name's DNS is not here yet. A timeout
+        // anywhere else is something not answering.
+        if (
+            onDemand &&
+            failure instanceof ServiceUnreachable &&
+            failure.stage === 'timeout' &&
+            failure.reached === 'tls'
+        ) {
+            return pending(
+                `the shared Caddy is still obtaining a certificate for ${name} (the TLS handshake did not finish in time)`,
+            );
         }
         return error(
             label,
@@ -271,7 +287,15 @@ export async function verifyIngress(
                             const answers: Check[] = [];
                             for (const [label, name, elsewhere] of names) {
                                 answers.push(
-                                    await https(io, network, label, name, expected, elsewhere),
+                                    await https(
+                                        io,
+                                        network,
+                                        label,
+                                        name,
+                                        expected,
+                                        elsewhere,
+                                        shared !== null,
+                                    ),
                                 );
                             }
                             return answers;
@@ -318,16 +342,6 @@ export async function verifyIngress(
     return checks;
 }
 
-/** The health Docker reports in a container's status: `Up 2 minutes (healthy)`. */
-const healthOf = (status: string): string =>
-    /\(healthy\)/.test(status)
-        ? 'healthy'
-        : /\(unhealthy\)/.test(status)
-          ? 'unhealthy'
-          : /\(health: starting\)/.test(status)
-            ? 'starting'
-            : '';
-
 /**
  * The shared Caddy a site is behind: its container as `ps` would report it.
  * A server with no shared Caddy is reported in `checks`.
@@ -356,7 +370,7 @@ async function sharedCaddyOf(
     const holder = await heldByAnother(
         io,
         shared.network,
-        site.settings.get('COMPOSE_PROJECT_NAME') ?? '',
+        { project: site.settings.get('COMPOSE_PROJECT_NAME') ?? '', dir: site.dir },
         [...new Set([site.domain, site.adminDomain, ...ingressDomains(held ?? [])])].filter(
             Boolean,
         ),

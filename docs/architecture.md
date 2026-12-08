@@ -139,11 +139,17 @@ and Caddy files stay in its own directory, so the file inventory, backup,
 restore and `self-update` treat them as a single site's, and nothing is ever
 written in the shared Caddy's directory for a site. Before any write, an
 install or a restore refuses a domain another site's Caddy has on the
-network, and a shared Caddy that is missing or has no container. Nothing
-locks across sites, so verification asks again once the site's Caddy has
-joined (`heldByAnother` in `src/shared.ts`): two sites started at once
-are never both verified, since one that passed is still on the network when
-the other is asked. Either may be the one that fails, or both.
+network, and a shared Caddy that is missing, stopped or not healthy
+(`refuseNotServing`). Nothing locks across sites, so verification asks again
+once the site's Caddy has joined (`heldByAnother` in `src/shared.ts`): two
+sites started at once are never both verified, since one that passed is
+still on the network when the other is asked. Either may be the one that
+fails, or both. A site is its project made in its directory: two installs
+for one domain choose one project name, so the name's owner is asked again
+where it is first used, and cleanup takes down only containers this
+directory made (`src/undo.ts`). The shared Caddy obtains a certificate
+during a name's first handshake, so a probe that times out in the handshake
+is a pending certificate there, and an error anywhere else.
 
 `src/bundle/manifest.ts` defines the migration bundle schema and depends only on
 zod so the exporter can share it. Import policy stays outside that schema.
