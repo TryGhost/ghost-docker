@@ -97,7 +97,14 @@ export class Created implements Written {
         // Compose takes a project's containers by its name alone. Ones another
         // directory made under this name, as an installation started at the
         // same time for the same domain does, are that site's: left alone.
-        const foreign = this.project ? await this.foreign() : null;
+        // Whose they are cannot always be asked (the daemon may be what
+        // failed): then they are left too, and the rest is still removed.
+        const foreign = this.project
+            ? await this.foreign().catch(
+                  (error: unknown) =>
+                      `whose they are could not be asked (${(error as Error).message})`,
+              )
+            : null;
         if (foreign !== null) {
             leftovers.push(`the project's containers, left as they are: ${foreign}`);
         } else if (this.project) {

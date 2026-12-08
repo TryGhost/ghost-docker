@@ -197,6 +197,30 @@ describe('install --infra', () => {
         assert.deepEqual(files(), []);
     });
 
+    test('a daemon that stops answering as it fails still has the rest removed', async () => {
+        const api = h.daemon.api!;
+        let down = false;
+        h.daemon.composeRun = (args) => {
+            compose.push(args);
+            if (args[0] === 'up') {
+                down = true;
+                return failed(1, 'Cannot connect to the Docker daemon');
+            }
+            return ok('');
+        };
+        // Whose the project's containers are can no longer be asked.
+        h.daemon.api = (request) =>
+            down && request.path === '/containers/json'
+                ? { status: 500, body: Buffer.from('{"message":"daemon gone"}') }
+                : api(request);
+        const result = await h.run('install', '--infra');
+        assert.equal(result.code, 1);
+        assert.match(result.stderr, /left as they are: whose they are could not be asked/);
+        assert.ok(!compose.some((args) => args[0] === 'down'));
+        assert.equal(shared.exists, false);
+        assert.deepEqual(files(), []);
+    });
+
     test('a network another installation created meanwhile is not removed', async () => {
         shared.raced = true;
         const result = await h.run('install', '--infra');
