@@ -1,14 +1,7 @@
 // Image-only stack update. The target manager runs outside the files it replaces.
 // Recovery must not load the checkpoint after service startup was attempted:
 // even a failed start may have accepted writes. See docs/architecture.md#recovery.
-import {
-    existsSync,
-    readdirSync,
-    readFileSync,
-    rmdirSync,
-    rmSync,
-    statSync,
-} from 'node:fs';
+import { existsSync, readdirSync, readFileSync, rmdirSync, rmSync, statSync } from 'node:fs';
 import { dirname, join, relative } from 'node:path';
 import { refuseDrift } from '../backup.ts';
 import { compose, composeError, upAndWait } from '../compose.ts';

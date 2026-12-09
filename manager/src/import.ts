@@ -16,12 +16,7 @@ import {
 } from './bundle/stage.ts';
 import { isHostname } from './caddy.ts';
 import { ServiceUnreachable } from './clients.ts';
-import {
-    compose,
-    composeDown,
-    composeError,
-    composeUp,
-} from './compose.ts';
+import { compose, composeDown, composeError, composeUp } from './compose.ts';
 import type { Context } from './context.ts';
 import * as env from './env.ts';
 import { CliError, UsageError } from './errors.ts';
