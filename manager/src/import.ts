@@ -17,11 +17,9 @@ import {
 import { isHostname } from './caddy.ts';
 import { ServiceUnreachable } from './clients.ts';
 import {
-    ALL_PROFILES,
     compose,
     composeDown,
     composeError,
-    composeStop,
     composeUp,
 } from './compose.ts';
 import type { Context } from './context.ts';
@@ -328,28 +326,6 @@ export class Importing {
     /** Whatever happened, a partial site must not be startable. */
     markIncomplete(): void {
         markIncomplete(this.dir);
-    }
-
-    /**
-     * With GD_IMPORT_KEEP_FAILED, what a failed import created is kept for
-     * inspection rather than removed, but not left running. True when it was
-     * kept, and so must not be removed.
-     */
-    async keptForInspection(created: Created): Promise<boolean> {
-        if (this.io.env.GD_IMPORT_KEEP_FAILED !== '1') {
-            return false;
-        }
-        if (created.project) {
-            await this.io.busy('Stopping what the import started', () =>
-                composeStop(this.io, this.dir, ALL_PROFILES),
-            );
-        }
-        this.io.stderr(
-            `\nThe import did not complete. GD_IMPORT_KEEP_FAILED is set, so what it created was\n` +
-                `kept for inspection in ${this.dir}. It cannot be started; running the import\n` +
-                'again removes it first.\n',
-        );
-        return true;
     }
 }
 

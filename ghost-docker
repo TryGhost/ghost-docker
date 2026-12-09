@@ -310,8 +310,6 @@ declare -a run=(
 [[ -z $resolved_channel ]] || run+=(--env "GD_CHANNEL=$resolved_channel")
 [[ -z ${NO_COLOR:-} ]] || run+=(--env "NO_COLOR=$NO_COLOR")
 [[ -z ${TERM:-} ]] || run+=(--env "TERM=$TERM")
-# Keep a failed import's site for inspection instead of removing it (docs/install.md).
-[[ -z ${GD_IMPORT_KEEP_FAILED:-} ]] || run+=(--env "GD_IMPORT_KEEP_FAILED=$GD_IMPORT_KEEP_FAILED")
 run+=(${bundle_mount[@]+"${bundle_mount[@]}"})
 
 # A terminal is attached when there is one, including when this script was

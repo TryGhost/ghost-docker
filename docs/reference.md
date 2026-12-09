@@ -196,12 +196,11 @@ carried; `install` names each one it leaves out, without its value.
   load, the row counts disagree, Ghost will not start on the imported data —
   the containers, data, configuration and stack files the import created are
   removed and the directory is as it was, so the same command can simply be
-  run again. The bundle and the source site are never modified. Set
-  `GD_IMPORT_KEEP_FAILED=1` to keep what it created for inspection instead.
+  run again. The bundle and the source site are never modified.
 - **An unfinished import cannot be started.** While an import runs, `.env`
   selects no Compose service (`COMPOSE_PROFILES=import-incomplete`) and
   `.ghost-docker-import` records what it has created. An import that was
-  killed, or kept with `GD_IMPORT_KEEP_FAILED`, therefore starts nothing under
+  killed therefore starts nothing under
   `docker compose up`; an ordinary `install` there is refused, and the next
   `install --import` removes it first.
 
