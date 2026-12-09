@@ -257,10 +257,22 @@ and brings each back; certificates are kept in its `caddy_data` volume. A
 site's own operations (`update`, `self-update`, `backup`, `restore`,
 `docker compose down`) never restart it.
 
-Its Caddy image is pinned in its `compose.yml`, by the release it was
-installed from. `self-update` does not update the shared Caddy yet, and
-refuses its directory like the other site commands. A site's own `self-update`
-never touches it; each site's own Caddy is updated with the site.
+Its Caddy image is pinned in its `compose.yml`, by the release it runs.
+`./ghost-docker self-update`, in its directory, moves it to a newer release as
+for a site: untouched stack files are replaced, edited ones kept beside the
+release's `.new`, and the launcher re-pinned; then Caddy is recreated, which
+restarts it as above, reloads its configuration (so a changed Caddyfile is
+loaded even when the container was not recreated), and must pass its health
+check. An edited `compose.yml` is kept like any other file, so Caddy stays on
+the image it names and still passes: merge `compose.yml.new` into it, then
+`docker compose up -d`. There is no backup, because it holds no data. The
+release's images are pulled before any file is written, so one that cannot be
+pulled changes nothing. A failed update puts its files back, and starts the
+previous Caddy again when it had been recreated; if either of those fails,
+sites may stay unreachable, and the error says where the files are and what to
+run. It never updates the sites behind it, and
+their own `self-update` never touches it; each site's own Caddy is updated
+with the site.
 
 ### What to keep a copy of
 
