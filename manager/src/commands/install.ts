@@ -888,7 +888,7 @@ async function startAndVerify({ io, dir, layout }: Site, created: Created) {
  * `install --infra`: the shared Caddy, alone, in its own directory and
  * project, on a network of its own that each production site installed after
  * it joins. Nothing about a site is written, and there is no Ghost to resolve;
- * its metadata records the stack files, for self-update.
+ * its metadata records the stack files.
  */
 async function installInfra(target: Target, flags: Flags, requested: Requested): Promise<number> {
     const { io, context, dir, clone, stack, files } = target;
@@ -969,7 +969,7 @@ async function installInfra(target: Target, flags: Flags, requested: Requested):
                 payload: created.checksums,
             }),
         );
-        ok(io, META_FILE, 'installation metadata, which self-update keeps current');
+        ok(io, META_FILE, 'installation metadata');
         const findings = await io.busy('Validating the configuration', () => validate(io, dir));
         const errors = findingErrors(findings);
         if (errors) {

@@ -443,9 +443,8 @@ ghost-docker self-update [--check] [--no-backup] [--channel stable|beta | --to v
 Updates ghost-docker itself (the stack's files and the manager image) to the
 newest release on the site's channel. **It never changes Ghost**; use
 [`update`](#update) for that. If a release needs a newer Ghost than the site
-runs, it stops first and says so. In the shared Caddy's directory it updates
-the shared Caddy, which restarts it for every site behind it; see
-[caddy.md](caddy.md#restarting-and-updating-it).
+runs, it stops first and says so. It does not update the shared Caddy yet;
+see [caddy.md](caddy.md#restarting-and-updating-it).
 
 | Option | Meaning |
 | --- | --- |

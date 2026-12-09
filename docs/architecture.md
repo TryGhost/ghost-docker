@@ -127,8 +127,7 @@ route edits and reload instructions.
 
 `src/shared.ts` is the shared Caddy: one Caddy project per daemon (`install
 --infra`, with its own stack files in the payload's `infra/` and metadata of
-the `infra` mode with no Ghost, so that `self-update` can keep them and the
-launcher current without a backup, as it holds no data), on a network the
+the `infra` mode with no Ghost, recording them and the launcher), on a network the
 manager creates and labels with its directory, so no Compose project's `down`
 removes it. It names no site: it obtains certificates on demand and passes
 each request to `<host>.ghost.internal` on that network. A production install
