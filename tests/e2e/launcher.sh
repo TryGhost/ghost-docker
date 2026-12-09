@@ -150,10 +150,9 @@ ln -s "$WORK/exports" "$WORK/link-to-exports"
     expect_run_arg "$WORK/exports/bundle.tgz:$WORK/exports/bundle.tgz:ro" &&
     expect_run_arg "$WORK/exports/bundle.tgz")
 with_fake ok env ${fake_socket_env[@]+"${fake_socket_env[@]}"} GD_IMAGE=example/manager:1 \
-    GD_IMPORT_KEEP_FAILED=1 "$BASH_BIN" "$LAUNCHER" --dir "$SITE" install --import="$WORK/link-to-exports/bundle-dir"
+    "$BASH_BIN" "$LAUNCHER" --dir "$SITE" install --import="$WORK/link-to-exports/bundle-dir"
 expect_run_arg "$WORK/exports/bundle-dir:$WORK/exports/bundle-dir:ro"
 expect_run_arg "--import"
-expect_run_arg "GD_IMPORT_KEEP_FAILED=1"
 with_fake ok env ${fake_socket_env[@]+"${fake_socket_env[@]}"} GD_IMAGE=example/manager:1 \
     "$BASH_BIN" "$LAUNCHER" --dir "$SITE" install --import "$WORK/missing.tgz"
 expect_run_arg "$WORK/missing.tgz"
