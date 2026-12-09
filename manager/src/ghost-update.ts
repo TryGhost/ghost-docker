@@ -100,7 +100,8 @@ export async function refuseSiteDrift(io: Io, dir: string): Promise<void> {
  * same version, which differs only in the commit it names.
  */
 export async function order(io: Io, from: Pin, to: ResolvedGhost): Promise<Direction> {
-    // Both callers resolve the target from the site's own image, so its channel.
+    // `update` resolves the target from the site's own image, and the supervisor
+    // refuses a target found for another one, so both share the site's channel.
     if (ghostChannelOf(from.image) === 'stable') {
         return direction(from, to);
     }

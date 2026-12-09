@@ -314,6 +314,18 @@ describe('refusals that change nothing', () => {
         );
     });
 
+    test('--to a release, when GD_IMAGE runs an edge build instead', async () => {
+        release('edge-abc1234');
+        const before = snapshot();
+        const result = await update('--to', 'v0.1.0-beta.2');
+        assert.equal(result.code, 1);
+        assert.match(
+            result.stderr,
+            /--to v0\.1\.0-beta\.2 was asked for, but this manager is edge-abc1234/,
+        );
+        assert.deepEqual(snapshot(), before);
+    });
+
     test('a site with no metadata', async () => {
         rmSync(join(h.dir, '.ghost-docker.json'));
         const result = await update();
