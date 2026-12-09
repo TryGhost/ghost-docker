@@ -141,7 +141,8 @@ certificate, and passes each request, whole, to that site's own Caddy.
 - A name no site has is never passed anywhere: `.ghost.internal` resolves on
   that network only. The shared Caddy obtains no certificate for such a name,
   so a request for it fails at TLS. A name whose site is down, with its
-  certificate already obtained, is answered `502`.
+  certificate already obtained, is answered `502` and "This site is not
+  running right now".
 
 So installing, changing or removing a site writes nothing in the shared
 Caddy's directory and never reloads or restarts it. After editing a site's
@@ -174,6 +175,9 @@ The shared Caddy obtains a site's certificate when its domain is first asked
 for, not when the site is installed: the first request waits a few seconds
 for it. It obtains one only for a name a site's Caddy answers to on
 `ghost-ingress`, so a stranger pointing a domain at the server gets none.
+A certificate it already holds stays in use, and is renewed while the name is
+still visited, after its site is taken down or removed; one nobody asks for
+expires and is deleted.
 An install or a restore asks for the domain itself when it verifies the
 site. A certificate that takes longer than that request waits, as one does
 whose DNS does not reach the server yet, is reported as **pending**, and the

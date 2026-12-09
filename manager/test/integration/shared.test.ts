@@ -170,11 +170,26 @@ test('a site taken down frees its domain, with nothing done to the shared Caddy'
     assert.ok((await delta.down()).ok);
     await refuseTaken(io, shared, named('echo'), ['delta.test']);
     // Its certificate is still held; there is no site to pass the request to.
-    assert.equal((await ask('delta.test', 1)).status, 502);
+    const answer = await ask('delta.test', 1);
+    assert.equal(answer.status, 502);
+    assert.match(answer.body, /This site is not running/);
     // The same container, never restarted.
     const [container] = await listContainers(io.docker, {
         labels: [`${PROJECT_LABEL}=${infra.project}`, `${SERVICE_LABEL}=caddy`],
     });
     assert.equal(container!.id, shared.container!.id);
     assert.equal(container!.state, 'running');
+});
+
+test('a restarted shared Caddy still answers for a site that is down, by the certificate it holds', async () => {
+    const restarted = await io.docker({
+        method: 'POST',
+        path: `/containers/${shared.container!.id}/restart`,
+    });
+    assert.equal(restarted.status, 204, restarted.body.toString());
+    // No certificate is in memory now: the one in its storage is allowed.
+    const answer = await ask('delta.test');
+    assert.equal(answer.status, 502);
+    assert.match(answer.body, /This site is not running/);
+    await assert.rejects(ask('nobody.test', 2));
 });
