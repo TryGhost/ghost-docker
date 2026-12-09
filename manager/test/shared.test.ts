@@ -353,10 +353,27 @@ describe('self-update of the shared Caddy', () => {
         assert.equal(result.code, 1);
         assert.match(
             result.stderr,
-            /files could not be put back[\s\S]*\.ghost-docker-update\/files/,
+            /files could not be put back[\s\S]*\.ghost-docker-update\/files[\s\S]*docker compose up -d[\s\S]*caddy reload --config/,
         );
         assert.equal(compose.filter((args) => args[0] === 'up').length, 1);
         assert.ok(existsSync(join(h.dir, '.ghost-docker-update')));
+    });
+
+    test('a project another directory owns is refused before anything is pulled', async () => {
+        h.daemon.containers = [
+            {
+                ...CADDY,
+                Labels: {
+                    ...CADDY.Labels,
+                    'com.docker.compose.project.working_dir': '/elsewhere',
+                },
+            },
+        ];
+        const result = await h.run('self-update');
+        assert.equal(result.code, 1);
+        assert.match(result.stderr, /\/elsewhere/);
+        assert.deepEqual(compose, []);
+        assert.equal(metadata().stack.version, 'v0.1.0-beta.1');
     });
 
     test('site commands still refuse it', async () => {

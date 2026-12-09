@@ -18,6 +18,7 @@ import { defineCommand, flag } from '../command.ts';
 import { requireValid } from '../config.ts';
 import type { Context } from '../context.ts';
 import { CliError, describeError, EXIT, UsageError } from '../errors.ts';
+import { refuseForeignProject } from '../project.ts';
 import { atomicWrite } from '../fs.ts';
 import type { Io } from '../io.ts';
 import { isReleasedMainLayout, migrateReleasedMain } from '../legacy.ts';
@@ -463,6 +464,8 @@ async function updateInfra(
         );
     }
     refuseUnfinished(dir, 'self-update');
+    // A project another directory owns would be recreated as this one's.
+    await refuseForeignProject(io, site.settings.get('COMPOSE_PROJECT_NAME') || '', dir);
 
     const lock = lockPlanned(dir, `update to ${describeStack(to)}`, metadata, 'self-update');
     try {
@@ -512,9 +515,13 @@ async function updateInfra(
             } catch (restoreError) {
                 throw new CliError(
                     `the update failed, and ${describeStack(from)}'s files could not be put back: ${describeError(restoreError)}\n` +
-                        `  They are in ${UPDATE_DIR}/files, in ${dir}: copy them back, then docker compose up -d\n` +
-                        `  there, and remove ${UPDATE_DIR} once Caddy runs on them.` +
-                        (started ? ' Caddy may be stopped until then.' : ''),
+                        `  They are in ${UPDATE_DIR}/files, in ${dir}: copy them back` +
+                        (started
+                            ? `, then docker compose up -d and\n` +
+                              `  docker compose exec caddy ${RELOAD} there. Caddy may be stopped, or\n` +
+                              `  serving the release that failed, until then. Open a site behind it, then remove ${UPDATE_DIR}.`
+                            : `, and remove ${UPDATE_DIR}.\n` +
+                              '  Caddy was never restarted, and still runs what it ran.'),
                 );
             }
             // Nothing loads the written files before Caddy is restarted on them.
