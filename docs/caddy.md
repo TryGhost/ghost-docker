@@ -232,12 +232,18 @@ site is verified (after an install, a restore or an update, and by `check`),
 a domain another site also holds is an error named `ingress`, and an
 install that finds one removes what it created.
 
-Do not run two installs for the same domain at the same time. Both choose
-the same project name, by which Compose takes containers, so the two can
-start over or remove each other's containers. If you did, both are new
-sites with nothing to keep: in each directory run
-`docker compose down --volumes`, remove what the install left there, and
-install once.
+Do not run two installs that choose the same Compose project name at the
+same time: two for one domain do, and so do two given the same `--name`.
+Compose takes containers by that name, so the two can start over or remove
+each other's containers. If you did:
+
+1. Let both finish.
+2. If one succeeded, run `./ghost-docker check` in its directory. If it
+   passes, keep that site and its data, and install the other again under
+   its own domain or `--name`.
+3. Only if neither succeeded, or neither has anything you want to keep,
+   start over: in each directory run `docker compose down --volumes`, remove
+   what the install left there, and install once.
 
 ### Restarting and updating it
 
