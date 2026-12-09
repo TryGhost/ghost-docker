@@ -68,6 +68,13 @@ export function renderRoutes(site: RouteOptions): string {
               : '# tls you@example.com',
         activitypub: site.activitypub ? `activitypub-${site.project}:8080` : HOSTED_ACTIVITYPUB,
         adminDomain: site.adminDomain,
+        // Ghost serves Admin on the admin domain, and no front page: "Cannot serve /".
+        adminRoot: site.adminDomain
+            ? `\n\t# The admin domain has Ghost Admin at /ghost/ and no front page: that goes\n` +
+              `\t# to the site.\n` +
+              `\t@adminRoot {\n\t\thost ${site.adminDomain}\n\t\tpath /\n\t}\n` +
+              `\tredir @adminRoot https://${site.domain}/\n`
+            : '',
     });
 }
 

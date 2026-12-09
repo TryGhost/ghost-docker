@@ -40,6 +40,12 @@ describe('rendering', () => {
         const routes = render({ adminDomain: 'admin.example.com' });
         assert.match(routes, /^example\.com, admin\.example\.com \{$/m);
         assert.match(routes, /SecurityHeaders "admin\.example\.com"/);
+        // Ghost has no front page there ("Cannot serve /"): it goes to the site.
+        assert.match(
+            routes,
+            /@adminRoot \{\n\t\thost admin\.example\.com\n\t\tpath \/\n\t\}\n\tredir @adminRoot https:\/\/example\.com\/\n/,
+        );
+        assert.doesNotMatch(render(), /adminRoot|\n\n\n/);
     });
 
     test('--email is the ACME account, and only when given', () => {

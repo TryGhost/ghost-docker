@@ -14,7 +14,7 @@
 
 	# ActivityPub: this site’s own service, or the hosted one.
 	import /etc/caddy/snippets/ActivityPub {{activitypub}}
-
+{{adminRoot}}
 	# Everything else goes to Ghost.
 	handle {
 		reverse_proxy ghost-{{project}}:2368
