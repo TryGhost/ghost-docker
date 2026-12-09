@@ -196,12 +196,11 @@ carried; `install` names each one it leaves out, without its value.
   load, the row counts disagree, Ghost will not start on the imported data —
   the containers, data, configuration and stack files the import created are
   removed and the directory is as it was, so the same command can simply be
-  run again. The bundle and the source site are never modified. Set
-  `GD_IMPORT_KEEP_FAILED=1` to keep what it created for inspection instead.
+  run again. The bundle and the source site are never modified.
 - **An unfinished import cannot be started.** While an import runs, `.env`
   selects no Compose service (`COMPOSE_PROFILES=import-incomplete`) and
   `.ghost-docker-import` records what it has created. An import that was
-  killed, or kept with `GD_IMPORT_KEEP_FAILED`, therefore starts nothing under
+  killed therefore starts nothing under
   `docker compose up`; an ordinary `install` there is refused, and the next
   `install --import` removes it first.
 
@@ -268,8 +267,8 @@ restored from the snapshot, but after startup there is no backup to go back to.
 Untouched managed files are replaced. Edited files stay beside the release's
 `<file>.new`; compare and merge them. Removed managed files are deleted only if
 untouched. On success, the launcher is pinned to the new release, metadata is
-updated and the snapshot is removed. An edited launcher is kept as
-`ghost-docker.edited` because its pin must be replaced.
+updated and the snapshot is removed. The launcher is always replaced, edited or
+not, because it holds the pin: do not edit it.
 
 The backup stays in `backups/` until you remove it. The lock names the operation
 and start time; a killed update leaves it for you to inspect and remove only
@@ -467,8 +466,8 @@ runs with, and what the daemon runs, not what `.env` alone says:
 
 In order:
 
-1. **Refusals.** The backup is read whole: its manifest, every file against
-   its checksum, the archive listed. A manifest that does not match its schema
+1. **Refusals.** The backup is read whole: its manifest, and every file
+   against its checksum. A manifest that does not match its schema
    is refused, naming its fields: it is damaged, or was made by a development
    release before the first stable one, whose formats are not read. A clone
    at another commit than the backup records, another site's directory, a directory

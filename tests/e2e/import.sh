@@ -365,35 +365,6 @@ curl --disable --silent --noproxy '*' --max-time 10 "$inbox" | jq -e '.messages[
 ok "mail__from carried over, and the imported site's mail goes to Mailpit"
 compose_in "$site" down >/dev/null 2>&1
 
-step "A failed import that is kept cannot be started, and the next import clears it"
-broken=$WORK/bundle-broken-kept
-cp -R "$UNPACKED" "$broken"
-break_database "$broken"
-destination kept
-GD_IMPORT_KEEP_FAILED=1 run_import "$site" --import "$broken" --port "$port"
-expect_status 1
-expect_output 'kept for inspection'
-[[ -e $site/.ghost-docker-import ]] || fail "the kept import is not marked"
-[[ $(setting "$site" COMPOSE_PROFILES) == import-incomplete ]] || fail ".env still selects services"
-ok "the kept import is marked incomplete"
-
-[[ -z $(containers_of "$site") ]] || fail "the kept import was left running"
-
-# Plain Compose selects no service in this state.
-compose_in "$site" up --detach >/dev/null 2>&1 || true
-[[ -z $(containers_of "$site") ]] || fail "a partial site was started"
-ok "docker compose up starts nothing"
-
-run_import "$site" --local --port "$port"
-expect_status 1
-expect_output 'did not finish'
-
-run_import "$site" --import "$ARCHIVE" --port "$port"
-expect_status 0
-expect_output 'Removing what an earlier, unfinished import left behind'
-expect_imported "$site" "$SQLITE_SLUG" "SQLite source"
-compose_in "$site" down >/dev/null 2>&1
-
 step "Move the SQLite site as docs/install.md describes"
 move_source "$WORK/source-sqlite" "$SQLITE_PORT" "$SQLITE_SLUG" "SQLite source"
 

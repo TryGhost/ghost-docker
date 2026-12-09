@@ -9,6 +9,8 @@ import { recoveryAdvice, type GhostUpdate, type NeedsOperator } from '../src/gho
 import * as env from '../src/env.ts';
 import { acquireLock } from '../src/lock.ts';
 import { writeMetadata } from '../src/meta.ts';
+import { ghostJob } from '../src/supervisor/job.ts';
+import type { JobRecord } from '../src/supervisor/store.ts';
 import { failed, harness, ok, type Harness, type ProgramResult } from './helpers.ts';
 import {
     checkoutMetadata,
@@ -430,5 +432,32 @@ describe('a checkout', () => {
         assert.equal(metadata().source, 'checkout');
         assert.equal(readSite('compose.yml'), compose);
         assert.equal(started(), 1);
+    });
+});
+
+describe("the supervisor's job", () => {
+    test('refuses a build discovery found for an image the site no longer runs', async () => {
+        // Discovery offered a nightly build; a restore has since put the site back on stable.
+        const record = {
+            job: { toVersion: '6.69.0' },
+            target: { image: 'ghcr.io/tryghost/ghost-nightly', tag: 'latest', digest: NEWER },
+        } as unknown as JobRecord;
+        const stages: string[] = [];
+        const before = snapshot();
+        const requests = h.requests.length;
+        const outcome = await ghostJob(
+            h.io(),
+            h.dir,
+        )({
+            record,
+            stage: (stage) => stages.push(stage),
+            backup: () => assert.fail('no backup is taken'),
+        });
+        assert.equal(outcome.state, 'refused');
+        assert.equal(outcome.diagnostics[0]?.code, 'target-stale');
+        assert.match(outcome.diagnostics[0]?.message ?? '', /this site now runs ghost\./);
+        assert.deepEqual(stages, []);
+        assert.equal(h.requests.length, requests);
+        assert.deepEqual(snapshot(), before);
     });
 });

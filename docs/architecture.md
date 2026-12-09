@@ -22,8 +22,8 @@ meaning rather than maintaining another field list.
 
 ## Launcher and manager
 
-The host runs the bash launcher, `ghost-docker`. It checks Docker availability,
-daemon access and the Compose plugin, selects a manager image, mounts inputs,
+The host runs the bash launcher, `ghost-docker`. It checks Docker availability
+and daemon access, selects a manager image, mounts inputs,
 attaches a terminal and passes the manager's exit code through. Everything that
 can run after the image starts belongs in the manager. The launcher must remain
 compatible with bash 3.2; Windows uses WSL2.
@@ -101,7 +101,7 @@ Ghost; `requireMetadata` refuses it, so only `self-update` and `info` read it.
 checkout. `stack.image` is the manager pin. `payload` stores the checksum of each
 managed file; it is empty for a checkout. A self-update replaces untouched files,
 keeps edited ones beside the release's `<file>.new`, and records the new release's
-checksums. The launcher must be re-pinned even if edited; its edited copy is kept.
+checksums. The launcher is always replaced, edited or not, because it holds the pin.
 `updatedAt` and `stack.previous` describe the last successful update.
 
 Metadata describes the installation, not a second live configuration. Backup

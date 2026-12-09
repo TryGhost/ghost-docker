@@ -31,7 +31,6 @@ import {
     type UpgradeJobResult,
 } from './protocol.ts';
 import {
-    ClaimedAlready,
     HISTORY,
     isActive,
     Records,
@@ -297,9 +296,6 @@ export class Supervisor {
             this.records.create(record);
         } catch (error) {
             lock.release();
-            if (error instanceof ClaimedAlready) {
-                return this.request(body);
-            }
             throw error;
         }
         this.lock = lock;
@@ -325,15 +321,9 @@ export class Supervisor {
         };
     }
 
+    /** The state was loaded at start, so reading it no longer throws. */
     private read(id: string): JobRecord | undefined {
-        try {
-            return this.records.read(id);
-        } catch (error) {
-            this.io.stderr(
-                `The record of job ${id} could not be read: ${(error as Error).message}\n`,
-            );
-            return undefined;
-        }
+        return this.records.read(id);
     }
 
     // --- Running ----------------------------------------------------------------------

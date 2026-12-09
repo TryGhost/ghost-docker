@@ -89,8 +89,6 @@ const stateSchema = z
     .strict();
 type State = z.infer<typeof stateSchema>;
 
-export class ClaimedAlready extends Error {}
-
 /** The private state, in the site's SUPERVISOR_DIR. */
 export class Records {
     readonly root: string;
@@ -134,15 +132,8 @@ export class Records {
         atomicWrite(this.file, `${JSON.stringify(stateSchema.parse(this.load()))}\n`, PRIVATE);
     }
 
-    has(id: string): boolean {
-        return this.load().jobs.some((record) => record.job.id === id);
-    }
-
-    /** A new job: refused when one of `id` exists. */
+    /** A new job; the caller has already looked `id` up. */
     create(record: JobRecord): void {
-        if (this.has(record.job.id)) {
-            throw new ClaimedAlready(record.job.id);
-        }
         this.load().jobs.push(structuredClone(recordSchema.parse(record)));
         this.save();
     }

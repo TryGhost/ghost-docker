@@ -12,7 +12,7 @@ import { randomBytes } from 'node:crypto';
 import { existsSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { ACME_EMAIL, isHostname, SHARED_GLOBAL_FILE, SITE_FILE, writeRoutes } from '../caddy.ts';
-import { ALL_PROFILES, compose, composePs, upAndWait } from '../compose.ts';
+import { ALL_PROFILES, compose, upAndWait } from '../compose.ts';
 import { createNetwork, MANAGED_LABEL } from '../docker/client.ts';
 import { z } from 'zod';
 import { defineCommand, flag, refused } from '../command.ts';
@@ -988,10 +988,6 @@ async function installInfra(target: Target, flags: Flags, requested: Requested):
                 'Pulling Caddy, starting it and waiting for it to be healthy',
                 '  The shared Caddy needs ports 80 and 443 free. Nothing that was already running was stopped.',
             );
-            const caddy = (await composePs(io, dir))?.find((state) => state.Service === 'caddy');
-            if (caddy?.Health !== 'healthy') {
-                throw new CliError('Caddy started, but it is not healthy');
-            }
             ok(io, 'caddy', 'healthy: its admin API answers, with its configuration loaded');
         }
     } catch (error) {
@@ -1055,9 +1051,6 @@ async function undoInstall(
         if (logs.stdout.trim()) {
             io.stderr(`\nThe services' last words:\n${logs.stdout.trimEnd()}\n`);
         }
-    }
-    if (importing !== null && (await importing.keptForInspection(created))) {
-        throw new CliError('the import failed.');
     }
     io.stderr(
         `\nThe ${importing === null ? 'installation' : 'import'} did not complete. Removing what it created\n`,

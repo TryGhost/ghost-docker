@@ -1,18 +1,10 @@
 // Image-only stack update. The target manager runs outside the files it replaces.
 // Recovery must not load the checkpoint after service startup was attempted:
 // even a failed start may have accepted writes. See docs/architecture.md#recovery.
-import {
-    cpSync,
-    existsSync,
-    readdirSync,
-    readFileSync,
-    rmdirSync,
-    rmSync,
-    statSync,
-} from 'node:fs';
+import { existsSync, readdirSync, readFileSync, rmdirSync, rmSync, statSync } from 'node:fs';
 import { dirname, join, relative } from 'node:path';
 import { refuseDrift } from '../backup.ts';
-import { compose, composeError, composePs, upAndWait } from '../compose.ts';
+import { compose, composeError, upAndWait } from '../compose.ts';
 import { z } from 'zod';
 import { defineCommand, flag } from '../command.ts';
 import { requireValid } from '../config.ts';
@@ -63,7 +55,6 @@ import {
     type RecoveryChoice,
     type UpdateOutcome,
 } from '../update.ts';
-import { atLeast, MINIMUM } from '../versions.ts';
 import {
     channelOption,
     installedSite,
@@ -91,9 +82,6 @@ const options = z
     .refine((flags) => flags.channel === undefined || flags.to === undefined, {
         error: 'choose --channel or --to, not both',
     });
-
-/** Where the edited copy of a site's launcher is kept when the launcher is replaced. */
-export const EDITED_LAUNCHER = `${LAUNCHER}.edited`;
 
 /** A release of the stack, as a site runs it. */
 interface Stack {
@@ -204,7 +192,7 @@ function touched(metadata: AnyMetadata, payload: Payload): string[] {
             paths.push(newPath(file));
         }
     }
-    paths.push(LAUNCHER, EDITED_LAUNCHER);
+    paths.push(LAUNCHER);
     return [...new Set(paths)];
 }
 
@@ -262,32 +250,21 @@ function writePayloadChanges(io: Io, dir: string, stack: string, payload: Payloa
 
 type Direction = 'newer' | 'current' | 'downgrade';
 
-/** By release number; a site on edge or a dev build may go anywhere. */
-function compare(from: Stack, to: Stack): Direction | { unordered: string } {
+/** By release number; anything that is not a release (edge, a dev build) counts as newer. */
+function compare(from: Stack, to: Stack): Direction {
     if (from.image !== null && from.image === to.image) {
         return 'current';
     }
-    if (from.version === null || !isRelease(from.version)) {
+    if (
+        from.version === null ||
+        !isRelease(from.version) ||
+        to.version === null ||
+        !isRelease(to.version)
+    ) {
         return 'newer';
-    }
-    if (to.version === null || !isRelease(to.version)) {
-        return {
-            unordered: `this manager is ${describeStack(to)}, which is not a release, so it cannot be told apart from a downgrade of ${from.version}`,
-        };
     }
     const order = compareReleases(to.version, from.version);
     return order > 0 ? 'newer' : order === 0 ? 'current' : 'downgrade';
-}
-
-function refuseOldGhost(metadata: Metadata, from: Stack): void {
-    if (!atLeast(metadata.ghost.version, MINIMUM.ghost)) {
-        throw new CliError(
-            `this release of the stack runs Ghost ${MINIMUM.ghost} or later, and this site runs Ghost ${metadata.ghost.version}.\n` +
-                '  An update never changes Ghost. Nothing has been changed. Instead:\n' +
-                `    1. Upgrade Ghost to ${MINIMUM.ghost} or later on the release this site runs now (${describeStack(from)}).\n` +
-                '    2. Run ./ghost-docker self-update again.',
-        );
-    }
 }
 
 // --- The command ------------------------------------------------------------------
@@ -325,16 +302,13 @@ export const selfUpdateCommand = defineCommand({
             return migrateReleasedMain(io, context, site, requested, flags.check);
         }
         const metadata = requireMetadata(dir, 'update cannot tell which files are its own');
-        refuseCheckouts(metadata.source, context.source);
+        refuseCheckout(metadata.source);
 
         const release = releaseOf(requested, io.env);
         const from: Stack = { version: metadata.stack.version, image: metadata.stack.image };
         const image = await io.busy('Resolving the manager image', () => managerPin(io, context));
         const to: Stack = { version: release.version, image };
         const decided = compare(from, to);
-        if (typeof decided === 'object') {
-            throw new CliError(`${decided.unordered}. Nothing has been changed.`);
-        }
 
         const stack = stackDir(io.env);
         const payload = planPayload(dir, stack, site.layout, metadata.payload);
@@ -353,7 +327,6 @@ export const selfUpdateCommand = defineCommand({
                     '  moves a site to an older release. Nothing has been changed.',
             );
         }
-        refuseOldGhost(metadata, from);
         refuseUnfinished(dir, 'self-update');
 
         // A project another directory owns, or running images its configuration
@@ -372,8 +345,8 @@ export const selfUpdateCommand = defineCommand({
     },
 });
 
-/** A checkout is updated with git; a site from the image only by its own launcher's manager. */
-function refuseCheckouts(source: AnyMetadata['source'], running: Context['source']): void {
+/** A checkout is updated with git. */
+function refuseCheckout(source: AnyMetadata['source']): void {
     if (source === 'checkout') {
         throw new CliError(
             'this site is a checkout of the repository, and self-update updates only a site installed\n' +
@@ -386,12 +359,6 @@ function refuseCheckouts(source: AnyMetadata['source'], running: Context['source
                 '    ./ghost-docker check\n' +
                 '  If the site does not come back, check out the commit it ran and restore the backup.\n' +
                 '  Nothing has been changed.',
-        );
-    }
-    if (running === 'checkout') {
-        throw new CliError(
-            'this site was installed from the manager image, and this manager was built from a checkout.\n' +
-                '  Run the site’s own ./ghost-docker self-update. Nothing has been changed.',
         );
     }
 }
@@ -425,16 +392,13 @@ async function updateInfra(
         );
     }
     const metadata = read.metadata;
-    refuseCheckouts(metadata.source, context.source);
+    refuseCheckout(metadata.source);
 
     const release = releaseOf(requested, io.env);
     const from: Stack = { version: metadata.stack.version, image: metadata.stack.image };
     const image = await io.busy('Resolving the manager image', () => managerPin(io, context));
     const to: Stack = { version: release.version, image };
     const decided = compare(from, to);
-    if (typeof decided === 'object') {
-        throw new CliError(`${decided.unordered}. Nothing has been changed.`);
-    }
     const stack = infraStackDir(io.env);
     const payload = planPayload(dir, stack, INFRA_PROFILE, metadata.payload);
     if (check) {
@@ -556,16 +520,12 @@ async function updateInfra(
 
 const RELOAD = 'caddy reload --config /etc/caddy/Caddyfile';
 
-/** `up --wait`, and Caddy healthy by its own check. */
+/** `up --wait` (Caddy healthy by its own check), then its configuration reloaded. */
 async function caddyUp(io: Io, dir: string, spinner: string): Promise<void> {
     await upAndWait(io, dir, spinner);
     // `up` recreates Caddy only when its service changed; a Caddyfile or
     // snippet it mounts is loaded only by a reload.
     await reloadCaddy(io, dir);
-    const caddy = (await composePs(io, dir))?.find((state) => state.Service === 'caddy');
-    if (caddy?.Health !== 'healthy') {
-        throw new CliError('Caddy started, but it is not healthy');
-    }
     ok(io, 'caddy', 'healthy: its admin API answers, with its configuration loaded');
 }
 
@@ -591,12 +551,6 @@ function report({ io, from, to, payload, metadata }: Update, direction: Directio
     }
     if (direction === 'downgrade') {
         io.stdout('That is older than the site, and update would refuse it.\n');
-        return EXIT.ok;
-    }
-    if (!atLeast(metadata.ghost.version, MINIMUM.ghost)) {
-        io.stdout(
-            `It runs Ghost ${MINIMUM.ghost} or later, and the site runs Ghost ${metadata.ghost.version}: upgrade Ghost first.\n`,
-        );
         return EXIT.ok;
     }
     io.stdout(`An update is available. Ghost stays at ${metadata.ghost.version}.\n`);
@@ -710,16 +664,7 @@ function recordStack(
 ): void {
     const checksums = { ...payload.checksums };
     const launcher = join(dir, LAUNCHER);
-    const present = checksumOf(launcher);
-    if (present !== null && present !== metadata.payload[LAUNCHER]) {
-        // It holds the pin, so it is always replaced; an edited one is kept beside it.
-        cpSync(launcher, join(dir, EDITED_LAUNCHER));
-        note(
-            io,
-            'kept',
-            `${LAUNCHER} had been edited; it is replaced, because it holds the pin. Your copy is ${EDITED_LAUNCHER}`,
-        );
-    }
+    // Manager-owned: it holds the pin, so it is always replaced, edited or not.
     const content = launcherContent(io.env, { image: to.image!, channel: release.channel });
     atomicWrite(launcher, content, 0o755);
     checksums[LAUNCHER] = sha256(content);

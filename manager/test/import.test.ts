@@ -940,26 +940,22 @@ describe('a failed import removes what it created', () => {
     });
 });
 
-describe('an import that is kept, or killed, cannot be started and is cleared by the next', () => {
-    test('GD_IMPORT_KEEP_FAILED keeps it, stopped and marked', async () => {
-        h.env.GD_IMPORT_KEEP_FAILED = '1';
-        load = () => failed(1, 'ERROR 1064');
-        const result = await install('--import', bundle(local('mysql-data')));
-        assert.equal(result.code, 1);
-        assert.match(result.stderr, /kept for inspection/);
-        assert.ok(existsSync(join(h.dir, MARKER)));
-        assert.equal(setting('COMPOSE_PROFILES'), INCOMPLETE_PROFILE);
-        assert.ok(
-            calls.some(({ args }) => args[0] === 'stop'),
-            'it was left running',
+describe('an import that is killed cannot be started and is cleared by the next', () => {
+    test('a killed import refuses a plain install, and the next import removes it', async () => {
+        // What a killed import leaves: its marker journal, and .env selecting nothing.
+        writeFileSync(
+            join(h.dir, MARKER),
+            JSON.stringify({
+                files: [join(h.dir, '.env'), join(h.dir, 'compose.yml')],
+                directories: [],
+                data: [join(h.dir, 'data', 'ghost')],
+                project: true,
+            }),
         );
-        assert.ok(!calls.some(({ args }) => args[0] === 'down'));
-        const journal = JSON.parse(readFileSync(join(h.dir, MARKER), 'utf8'));
-        assert.ok(journal.files.includes(join(h.dir, 'compose.yml')));
-        assert.ok(journal.data.includes(join(h.dir, 'data', 'ghost')));
-        assert.equal(journal.project, true);
+        writeFileSync(join(h.dir, '.env'), `COMPOSE_PROFILES="${INCOMPLETE_PROFILE}"\n`);
+        writeFileSync(join(h.dir, 'compose.yml'), '');
+        mkdirSync(join(h.dir, 'data', 'ghost'), { recursive: true });
 
-        delete h.env.GD_IMPORT_KEEP_FAILED;
         const plain = await install('--local');
         assert.equal(plain.code, 1);
         assert.match(

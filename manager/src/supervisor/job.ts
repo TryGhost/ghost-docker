@@ -55,6 +55,14 @@ export const ghostJob =
         let update: GhostUpdate;
         try {
             const { metadata, from } = siteGhost(dir, settings, 'the supervisor');
+            // Discovery approved a build of the image the site ran then; a restore
+            // since may have put the site on another image, or another channel.
+            if (target.image !== from.image) {
+                return refused(
+                    'target-stale',
+                    `Ghost ${toVersion} was found for ${target.image}, and this site now runs ${from.image}.`,
+                );
+            }
             stage('pulling');
             let to: ResolvedGhost;
             try {

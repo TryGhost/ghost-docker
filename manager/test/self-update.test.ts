@@ -239,13 +239,12 @@ describe('an update between releases', () => {
         );
     });
 
-    test('an edited launcher is replaced, because it holds the pin, and kept beside it', async () => {
+    test('an edited launcher is replaced, because it holds the pin', async () => {
         appendFileSync(join(h.dir, 'ghost-docker'), '# mine\n');
         const result = await update();
         assert.equal(result.code, 0, result.stderr);
         assert.equal(pinnedImage(), SECOND);
-        assert.match(readSite('ghost-docker.edited'), /# mine\n$/);
-        assert.match(result.stdout, /Your copy is ghost-docker\.edited/);
+        assert.doesNotMatch(readSite('ghost-docker'), /# mine/);
     });
 
     test('--check says what would change, and changes nothing', async () => {
@@ -294,13 +293,6 @@ describe('refusals that change nothing', () => {
         assert.deepEqual(compose, []);
     });
 
-    test('a build that is not a release, over a site that runs one', async () => {
-        release('edge-abc1234');
-        const result = await update();
-        assert.equal(result.code, 1);
-        assert.match(result.stderr, /edge-abc1234, which is not a release/);
-    });
-
     test('usage errors exit 2', async () => {
         for (const [args, message] of [
             [['--channel', 'nightly'], /--channel must be stable or beta/],
@@ -322,22 +314,15 @@ describe('refusals that change nothing', () => {
         );
     });
 
-    test('a Ghost older than the release runs, with the upgrade sequence', async () => {
-        const document = metadata();
-        document.ghost.version = '5.130.0';
-        writeFileSync(join(h.dir, '.ghost-docker.json'), JSON.stringify(document));
+    test('--to a release, when GD_IMAGE runs an edge build instead', async () => {
+        release('edge-abc1234');
         const before = snapshot();
-        const result = await update();
+        const result = await update('--to', 'v0.1.0-beta.2');
         assert.equal(result.code, 1);
         assert.match(
             result.stderr,
-            /runs Ghost 6\.0\.0 or later, and this site runs Ghost 5\.130\.0/,
+            /--to v0\.1\.0-beta\.2 was asked for, but this manager is edge-abc1234/,
         );
-        assert.match(
-            result.stderr,
-            /1\. Upgrade Ghost to 6\.0\.0 or later on the release this site runs now \(v0\.1\.0-beta\.1\)/,
-        );
-        assert.match(result.stderr, /2\. Run \.\/ghost-docker self-update again/);
         assert.deepEqual(snapshot(), before);
     });
 

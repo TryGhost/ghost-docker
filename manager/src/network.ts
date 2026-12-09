@@ -2,8 +2,7 @@
 // (clients.ts). The manager is a container on the default bridge, where
 // 127.0.0.1 is itself; the daemon attaches it to the network the site's
 // running containers share, discovered rather than guessed, and detaches it
-// when the last phase holding it finishes, before anything can take the site
-// down. An attachment the manager already had is never taken away. Services
+// when the phase finishes, before anything can take the site down. An attachment the manager already had is never taken away. Services
 // are addressed by their per-site alias, or by address when an override
 // removed it (docs/architecture.md#verification-and-service-access).
 import type { ServiceState } from './compose.ts';
@@ -36,23 +35,17 @@ export interface SiteNetwork {
     address: (service: string) => ServiceAddress | null;
 }
 
-/** How many phases of this process hold each network, per daemon. */
-interface Hold {
-    count: number;
-    /** Whether the manager joined it, and so leaves it again. */
-    ours: boolean;
-    /** The last join or leave; the next waits for it. */
-    transition: Promise<void>;
-}
-
-const holds = new WeakMap<DockerTransport, Map<string, Hold>>();
-
 const daemonFailure = (error: unknown): boolean =>
     error instanceof DaemonError ||
     error instanceof DaemonUnreachable ||
     error instanceof DaemonTimeout;
 
-async function join(docker: DockerTransport, hold: Hold, network: Endpoint, self: string) {
+/**
+ * The manager attached to `network`: true when it joined it, and so leaves it
+ * again; false when it was already there. Phases run one at a time, so an
+ * inner phase on the same network finds it joined and leaves it to the outer.
+ */
+async function join(docker: DockerTransport, network: Endpoint, self: string): Promise<boolean> {
     const manager = await inspectContainer(docker, self);
     if (manager === null) {
         throw new NetworkUnavailable(
@@ -60,63 +53,10 @@ async function join(docker: DockerTransport, hold: Hold, network: Endpoint, self
         );
     }
     if (manager.endpoints.some((endpoint) => endpoint.networkId === network.networkId)) {
-        hold.ours = false;
-        return;
+        return false;
     }
-    try {
-        await connectNetwork(docker, network.networkId, manager.id);
-        hold.ours = true;
-    } catch (error) {
-        // Joined meanwhile by something else: it is not ours to leave.
-        if (error instanceof DaemonError && /already exists/i.test(error.message)) {
-            hold.ours = false;
-            return;
-        }
-        throw error;
-    }
-}
-
-async function acquire(docker: DockerTransport, network: Endpoint, self: string): Promise<Hold> {
-    let held = holds.get(docker);
-    if (held === undefined) {
-        held = new Map();
-        holds.set(docker, held);
-    }
-    let hold = held.get(network.networkId);
-    if (hold === undefined) {
-        hold = { count: 0, ours: false, transition: Promise.resolve() };
-        held.set(network.networkId, hold);
-    }
-    hold.count += 1;
-    if (hold.count === 1) {
-        const current = hold;
-        current.transition = current.transition
-            .catch(() => undefined)
-            .then(() => join(docker, current, network, self));
-    }
-    try {
-        await hold.transition;
-    } catch (error) {
-        hold.count -= 1;
-        throw error;
-    }
-    return hold;
-}
-
-async function release(docker: DockerTransport, hold: Hold, network: Endpoint, self: string) {
-    hold.count -= 1;
-    if (hold.count > 0) {
-        return;
-    }
-    hold.transition = hold.transition
-        .catch(() => undefined)
-        .then(async () => {
-            if (hold.ours) {
-                hold.ours = false;
-                await disconnectNetwork(docker, network.networkId, self);
-            }
-        });
-    await hold.transition;
+    await connectNetwork(docker, network.networkId, manager.id);
+    return true;
 }
 
 interface Target {
@@ -182,9 +122,9 @@ export async function onSiteNetwork<T>(
         );
     }
 
-    let hold: Hold;
+    let ours: boolean;
     try {
-        hold = await acquire(io.docker, network, self);
+        ours = await join(io.docker, network, self);
     } catch (error) {
         if (daemonFailure(error)) {
             throw new NetworkUnavailable(
@@ -212,16 +152,21 @@ export async function onSiteNetwork<T>(
         },
     };
 
+    const leave = async () => {
+        if (ours) {
+            await disconnectNetwork(io.docker, network.networkId, self);
+        }
+    };
     let result: T;
     try {
         result = await work(site);
     } catch (error) {
         // The work's own failure is the one to report; leaving is still tried.
-        await release(io.docker, hold, network, self).catch(() => undefined);
+        await leave().catch(() => undefined);
         throw error;
     }
     try {
-        await release(io.docker, hold, network, self);
+        await leave();
     } catch (error) {
         throw new NetworkUnavailable(
             `the manager could not leave the site's network ${network.network}: ${(error as Error).message}`,

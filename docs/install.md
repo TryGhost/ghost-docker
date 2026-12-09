@@ -146,7 +146,6 @@ Good to know:
   To move it instead, see [Moving a site to Docker](#moving-a-site-to-docker).
 - **The bundle is checked before anything changes**, and **a failed import
   removes what it created**; the bundle and the source are never modified.
-  `GD_IMPORT_KEEP_FAILED=1` keeps a failed import for inspection.
 - **Import bundles you made.** Their database and themes become your site.
 - **Mail settings come with it.** A local site imported with `--with mailpit`
   sends its mail to Mailpit instead; that is the only `--with` an import takes.

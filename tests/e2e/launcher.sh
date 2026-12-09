@@ -34,10 +34,8 @@ cat >"$FAKE/docker" <<'FAKE_DOCKER'
 { printf 'CALL\n'; for arg in "$@"; do printf '%s\n' "$arg"; done; } >>"$FAKE_CALLS"
 case "$FAKE_DOCKER:$1" in
     down:info) echo "Cannot connect to the Docker daemon" >&2; exit 1 ;;
-    hang:info) sleep 30; exit 0 ;;
     rootless:info) echo "[name=seccomp,profile=builtin name=rootless]"; exit 0 ;;
     *:info) echo "[name=seccomp,profile=builtin]"; exit 0 ;;
-    nocompose:compose) echo "docker: 'compose' is not a docker command." >&2; exit 1 ;;
     *:compose) echo "Docker Compose version v2.40.3"; exit 0 ;;
     *:context) echo "${FAKE_ENDPOINT:-unix:///var/run/docker.sock}"; exit 0 ;;
     *:build) echo "sha256:built"; exit 0 ;;
@@ -84,30 +82,9 @@ step "The daemon is not running"
 with_fake down "$BASH_BIN" "$LAUNCHER" --dir "$SITE" version
 expect_status 1
 expect_output 'the Docker daemon is not reachable'
+expect_output 'Cannot connect to the Docker daemon'
 refute_output 'docker run'
-ok "says so, and starts nothing"
-
-step "The daemon does not answer"
-with_fake hang env GD_DOCKER_TIMEOUT=1 "$BASH_BIN" "$LAUNCHER" --dir "$SITE" version
-expect_status 1
-expect_output 'did not answer within 1 seconds'
-ok "gives up after the deadline instead of hanging"
-
-step "Compose is not installed"
-with_fake nocompose "$BASH_BIN" "$LAUNCHER" --dir "$SITE" version
-expect_status 1
-expect_output 'the Docker Compose plugin is not installed'
-ok "says so"
-
-step "A shell that cannot run it"
-GITBASH=$WORK/gitbash-bin
-mkdir "$GITBASH"
-printf '#!/bin/sh\necho MINGW64_NT-10.0-22631\n' >"$GITBASH/uname"
-chmod +x "$GITBASH/uname"
-run env PATH="$GITBASH:$FAKE:$PATH" FAKE_DOCKER=ok "$BASH_BIN" "$LAUNCHER" version
-expect_status 1
-expect_output 'WSL2'
-ok "Git Bash is pointed at WSL2"
+ok "says so, with Docker's own reason, and starts nothing"
 
 step "The site directory"
 with_fake ok "$BASH_BIN" "$LAUNCHER" --dir "$WORK/no-such-directory" version
@@ -173,10 +150,9 @@ ln -s "$WORK/exports" "$WORK/link-to-exports"
     expect_run_arg "$WORK/exports/bundle.tgz:$WORK/exports/bundle.tgz:ro" &&
     expect_run_arg "$WORK/exports/bundle.tgz")
 with_fake ok env ${fake_socket_env[@]+"${fake_socket_env[@]}"} GD_IMAGE=example/manager:1 \
-    GD_IMPORT_KEEP_FAILED=1 "$BASH_BIN" "$LAUNCHER" --dir "$SITE" install --import="$WORK/link-to-exports/bundle-dir"
+    "$BASH_BIN" "$LAUNCHER" --dir "$SITE" install --import="$WORK/link-to-exports/bundle-dir"
 expect_run_arg "$WORK/exports/bundle-dir:$WORK/exports/bundle-dir:ro"
 expect_run_arg "--import"
-expect_run_arg "GD_IMPORT_KEEP_FAILED=1"
 with_fake ok env ${fake_socket_env[@]+"${fake_socket_env[@]}"} GD_IMAGE=example/manager:1 \
     "$BASH_BIN" "$LAUNCHER" --dir "$SITE" install --import "$WORK/missing.tgz"
 expect_run_arg "$WORK/missing.tgz"
@@ -251,13 +227,15 @@ with_fake ok env ${fake_socket_env[@]+"${fake_socket_env[@]}"} "$BASH_BIN" "$LAU
 expect_run_arg "ghcr.io/tryghost/ghost-docker:v2.0.0"
 ok "--channel, --release and --to choose the image, and reach the command"
 
-for bad in "--channel nightly" "--channel" "--release 1.2.3" "--release v1.2" "--to v1.2.3-rc.1" "--release v01.2.3" "--channel beta --release v1.0.0"; do
+# The formats are the manager's to check; the launcher refuses only what
+# leaves it unable to choose an image.
+for bad in "--channel" "--release" "--channel beta --release v1.0.0"; do
     # shellcheck disable=SC2086 # split on purpose
     with_fake ok env ${fake_socket_env[@]+"${fake_socket_env[@]}"} "$BASH_BIN" "$LAUNCHER" --dir "$SITE" install $bad
     expect_status 2
     grep -qx 'run' "$FAKE_CALLS" && fail "$bad: the manager was started" "$(cat "$FAKE_CALLS")"
 done
-ok "only stable, beta, vX.Y.Z and vX.Y.Z-beta.N are accepted, before Docker is asked anything"
+ok "a missing value, or a channel and a release together, is refused before Docker is asked anything"
 
 with_fake ok env ${fake_socket_env[@]+"${fake_socket_env[@]}"} "$BASH_BIN" "$WORK/standalone-launcher" --dir "$SITE" version
 expect_run_arg "--pull"

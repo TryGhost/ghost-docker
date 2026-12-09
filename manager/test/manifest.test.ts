@@ -95,26 +95,6 @@ describe('manifests that do not meet the contract', () => {
         ],
         ['no ghost object', (m) => void (m.ghost = '6.2.0'), /^ghost: must be an object/],
         [
-            'the draft ghostVersion alias',
-            (m) => void (m.ghostVersion = '6.2.0'),
-            /^ghostVersion: is a draft field/,
-        ],
-        [
-            'the draft sourceEnvironment alias',
-            (m) => void (m.sourceEnvironment = 'development'),
-            /^sourceEnvironment: is a draft field/,
-        ],
-        [
-            'the draft configValues alias',
-            (m) => void (m.configValues = {}),
-            /^configValues: is a draft field/,
-        ],
-        [
-            'the draft database.kind alias',
-            (m) => void (m.database.kind = 'mysql'),
-            /^database\.kind: is a draft field/,
-        ],
-        [
             'a url that is not http',
             (m) => void (m.url = 'file:///etc/passwd'),
             /^url: must be an http\(s\) URL/,

@@ -165,7 +165,7 @@ export interface ManagerRelease {
  */
 export function releaseOf(requested: Requested, env: NodeJS.ProcessEnv): ManagerRelease {
     const { version } = managerVersion();
-    if (requested.ref !== null && isRelease(version) && version !== requested.ref) {
+    if (requested.ref !== null && version !== requested.ref) {
         throw new CliError(
             `${requested.flag} ${requested.ref} was asked for, but this manager is ${version}.\n` +
                 '  Unset GD_IMAGE, which chooses the image whatever the options say, and run it again.',
