@@ -114,7 +114,7 @@ services:
           - ghost-${COMPOSE_PROJECT_NAME:-ghost}
 
   db:
-    image: mysql:8.0.44@sha256:f37951fc3753a6a22d6c7bf6978c5e5fefcf6f31814d98c582524f98eae52b21
+    image: mysql:8.0.46@sha256:7dcddc01f13bab2f15cde676d44d01f61fc9f99fe7785e86196dfc07d358ae2b
     restart: ${RESTART_POLICY:-unless-stopped}
     profiles: [local, production, no-caddy, shared-caddy]
     labels:
@@ -189,7 +189,7 @@ services:
       - ghost_network
 
   caddy: &caddy
-    image: caddy:2.10.2-alpine@sha256:953131cfea8e12bfe1c631a36308e9660e4389f0c3dfb3be957044d3ac92d446
+    image: caddy:2.11.9-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0
     restart: ${RESTART_POLICY:-unless-stopped}
     profiles: [production]
     labels:
@@ -236,7 +236,7 @@ services:
           - ${INGRESS_ADMIN_HOST:-${INGRESS_HOST:-}}.ghost.internal
 
   traffic-analytics:
-    image: ghost/traffic-analytics:1.0.450@sha256:33c0ff8a369040e1455b790cf1711c2ea7f3174bcd26230dc9f7fc77b401816c
+    image: ghost/traffic-analytics:1.0.601@sha256:4ceafb95455e8d88154162d7a20e8898c68764dc65d299a40c3be68678ec7ce0
     restart: ${RESTART_POLICY:-unless-stopped}
     profiles: [analytics]
     labels:
