@@ -237,8 +237,9 @@ install with `--no-start` starts and verifies nothing, so this holds for it
 only from its first `check`. A name added in `compose.override.yml` is
 checked like the site's own.
 
-If an install ends with `the project's containers, left as they are`, another
-directory's install holds the same project name. To recover:
+If an install ends with `the project's containers, left as they are: the
+Compose project ... belongs to` another directory, that directory's install
+holds the same project name. To recover:
 
 1. Let both commands finish.
 2. The error names the directory the containers were made in. That is the
@@ -249,6 +250,13 @@ directory's install holds the same project name. To recover:
    run `docker compose down` in it: it would take the kept site's containers.
 5. If the second install was meant to be a different site, run it again with
    its own domain, or with `--name` for a project name of its own.
+
+The same line ending `whose they are could not be asked` is another case:
+Docker stopped answering while the install was being removed, so its
+containers were left without being looked at. Once Docker answers again,
+list them with `docker ps -a --filter label=com.docker.compose.project=<project>`
+and, if they are this install's, remove them with
+`docker compose -p <project> down --volumes`.
 
 ### Restarting and updating it
 
