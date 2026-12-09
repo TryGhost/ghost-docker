@@ -1082,29 +1082,6 @@ describe('restore of a site behind the shared Caddy', () => {
         await refused(/the shared Caddy in \/srv\/caddy is not serving: .* is running, unhealthy/);
     });
 
-    test('so is a name its override adds, as Compose resolves the backup', async () => {
-        const run = h.daemon.composeRun!;
-        h.daemon.composeRun = (args, ...rest) => {
-            const result = run(args, ...rest);
-            if (args[0] !== 'config') {
-                return result;
-            }
-            const project = JSON.parse(result!.stdout);
-            project.services['caddy-internal'] = {
-                networks: {
-                    ingress: {
-                        aliases: ['example.com.ghost.internal', 'www.example.com.ghost.internal'],
-                    },
-                },
-            };
-            return ok(JSON.stringify(project));
-        };
-        h.daemon.containers = [CADDY, siteCaddy('ghost-newer', ['www.example.com'])];
-        await refused(
-            /www\.example\.com is already served behind the shared Caddy, by the site ghost-newer/,
-        );
-    });
-
     test('so is a domain another site has taken since the backup', async () => {
         h.daemon.containers = [CADDY, siteCaddy('ghost-newer', ['example.com'])];
         await refused(

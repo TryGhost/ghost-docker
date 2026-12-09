@@ -19,7 +19,7 @@ import {
     type ContainerFacts,
 } from './docker/client.ts';
 import type { Io } from './io.ts';
-import { madeElsewhere, PROJECT_LABEL, WORKING_DIR_LABEL } from './project.ts';
+import { PROJECT_LABEL, WORKING_DIR_LABEL } from './project.ts';
 import { INTERNAL_CADDY } from './site.ts';
 
 /** The shared Caddy's network. One per daemon, as 80 and 443 are. */
@@ -109,21 +109,6 @@ export function refuseNotServing(shared: SharedCaddy): void {
     }
 }
 
-/**
- * The domains among a Caddy's names on the shared network: the site's own,
- * and any an override adds (docs/caddy.md). What Compose resolves or Docker
- * reports is asked, not the site's settings, which know only the first two.
- */
-export const ingressDomains = (names: readonly string[]): string[] => [
-    ...new Set(
-        names
-            .map((name) => name.toLowerCase())
-            .filter((name) => name.endsWith(INGRESS_SUFFIX))
-            .map((name) => name.slice(0, -INGRESS_SUFFIX.length))
-            .filter((domain) => domain !== ''),
-    ),
-];
-
 /** Another site's Caddy answering to some of a site's domains on the shared network. */
 export interface Holder {
     readonly domains: readonly string[];
@@ -132,29 +117,22 @@ export interface Holder {
     readonly dir: string | undefined;
 }
 
-/** A site as the daemon tells one from another: its project, made in its directory. */
-export interface Asking {
-    readonly project: string;
-    readonly dir: string;
-}
-
 /**
  * The other site, if any, whose Caddy answers on the shared network to one of
  * `domains`. Docker attaches both and answers the name with either, so a
  * domain is one site's. Every site's Caddy counts, running or not; one taken
- * down with `docker compose down` holds no name until it is up. A Caddy of
- * the same project made in another directory is another site's: two
- * installations for one domain choose one project name.
+ * down with `docker compose down` holds no name until it is up.
  *
- * Asked before a site is written (refuseTaken) and again once its Caddy has
- * joined (verify.ts). Two sites started at once cannot both pass that: one
- * that passed is still on the network when the other asks. Either may be the
- * one that fails, or both; nothing locks across sites.
+ * Asked before a site is written (refuseTaken) and again whenever it is
+ * verified (verify.ts): a site brought back up may find its domain taken
+ * while it was down. A site's own Caddy is told from others' by its project
+ * name, so two installs started at once for one domain, which choose one
+ * name, are not told apart (docs/caddy.md).
  */
 export async function heldByAnother(
     io: Io,
     network: string,
-    { project, dir }: Asking,
+    project: string,
     domains: readonly string[],
 ): Promise<Holder | null> {
     const wanted = new Map(
@@ -167,10 +145,7 @@ export async function heldByAnother(
             all: true,
             labels: [`${SERVICE_LABEL}=${INTERNAL_CADDY}`],
         })
-    ).filter(
-        (container) =>
-            container.labels[PROJECT_LABEL] !== project || madeElsewhere(container.labels, dir),
-    );
+    ).filter((container) => container.labels[PROJECT_LABEL] !== project);
     for (const container of others) {
         const detail = await inspectContainer(io.docker, container.id);
         const names =
@@ -198,10 +173,10 @@ export const describeHolder = ({ domains, project, dir }: Holder): string =>
 export async function refuseTaken(
     io: Io,
     shared: SharedCaddy,
-    asking: Asking,
+    project: string,
     domains: readonly string[],
 ): Promise<void> {
-    const holder = await heldByAnother(io, shared.network, asking, domains);
+    const holder = await heldByAnother(io, shared.network, project, domains);
     if (holder !== null) {
         throw new CliError(
             `${describeHolder(holder)}. Two sites cannot share a domain. Nothing has been changed.`,

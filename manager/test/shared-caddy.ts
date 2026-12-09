@@ -36,12 +36,7 @@ export const CADDY = {
 };
 
 /** The Caddy of a site behind the shared one, answering to `domains` on its network. */
-export const siteCaddy = (
-    project: string,
-    domains: readonly string[],
-    state = 'running',
-    dir = `/srv/${project}`,
-) => ({
+export const siteCaddy = (project: string, domains: readonly string[], state = 'running') => ({
     Id: `caddy-of-${project}`,
     Names: [`/${project}-caddy-internal-1`],
     State: state,
@@ -50,7 +45,7 @@ export const siteCaddy = (
         'org.ghost.docker.managed': 'true',
         'org.ghost.docker.mode': 'production',
         'com.docker.compose.project': project,
-        'com.docker.compose.project.working_dir': dir,
+        'com.docker.compose.project.working_dir': `/srv/${project}`,
         'com.docker.compose.service': 'caddy-internal',
     },
     Ports: [],

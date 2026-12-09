@@ -202,6 +202,11 @@ services:
 
 Then `docker compose up -d` in the site's directory.
 
+A name added this way must be no other site's on the server. Nothing checks
+it: `install`, `restore` and `check` look only at a site's own domain and
+admin domain. Two sites given the same name are each answered some of its
+requests; remove it from one of them and run `docker compose up -d` there.
+
 Sites of your own that are not Ghost sites go in the shared Caddy's
 `caddy/custom/`, as for a single site; a name with a block there is served by
 that block and never passed on.
@@ -225,38 +230,14 @@ A site taken down with `docker compose down` holds no name until it is up
 again, so another site can be installed on its domain meanwhile. Whenever a
 site is verified (after an install, a restore or an update, and by `check`),
 a domain another site also holds is an error named `ingress`, and an
-install that finds one removes what it created. So two installs started at
-once for one domain are never both left serving it: an install that
-succeeded is still on the network when the other is verified. Which of the
-two is removed is not decided by which started first, and both can be. Two
-such installs choose the same project name, by which Compose takes
-containers: each asks again whose the name is before it first starts
-anything, an import's database included, and an install that fails removes
-no container another directory made. An
-install with `--no-start` starts and verifies nothing, so this holds for it
-only from its first `check`. A name added in `compose.override.yml` is
-checked like the site's own.
+install that finds one removes what it created.
 
-If an install ends with `the project's containers, left as they are: the
-Compose project ... belongs to` another directory, that directory's install
-holds the same project name. To recover:
-
-1. Let both commands finish.
-2. The error names the directory the containers were made in. That is the
-   site to keep; run `./ghost-docker check` there.
-3. If its services were stopped, run `docker compose up -d --wait` there,
-   then `check` again.
-4. Leave the failed directory alone until the kept site checks out. Do not
-   run `docker compose down` in it: it would take the kept site's containers.
-5. If the second install was meant to be a different site, run it again with
-   its own domain, or with `--name` for a project name of its own.
-
-The same line ending `whose they are could not be asked` is another case:
-Docker stopped answering while the install was being removed, so its
-containers were left without being looked at. Once Docker answers again,
-list them with `docker ps -a --filter label=com.docker.compose.project=<project>`
-and, if they are this install's, remove them with
-`docker compose -p <project> down --volumes`.
+Do not run two installs for the same domain at the same time. Both choose
+the same project name, by which Compose takes containers, so the two can
+start over or remove each other's containers. If you did, both are new
+sites with nothing to keep: in each directory run
+`docker compose down --volumes`, remove what the install left there, and
+install once.
 
 ### Restarting and updating it
 

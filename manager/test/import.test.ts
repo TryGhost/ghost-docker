@@ -462,44 +462,6 @@ describe('importing a local site', () => {
         assert.equal(profilesAtUp, undefined);
     });
 
-    test('containers another directory made under the project since preflight are not started over', async () => {
-        // Compose takes containers by project name alone, and the import's
-        // database is the first thing it starts.
-        const run = h.daemon.composeRun!;
-        h.daemon.composeRun = (args, ...rest) => {
-            if (args[0] === 'config') {
-                h.daemon.containers = [
-                    {
-                        Id: 'theirs',
-                        Names: ['/ghost-claimed-db-1'],
-                        State: 'running',
-                        Status: 'Up 2 seconds',
-                        Labels: {
-                            'com.docker.compose.project': 'ghost-claimed',
-                            'com.docker.compose.project.working_dir': '/srv/other',
-                            'com.docker.compose.service': 'db',
-                        },
-                        Ports: [],
-                    },
-                ];
-            }
-            return run(args, ...rest);
-        };
-        const result = await install(
-            '--import',
-            bundle(local('mysql-data')),
-            '--name',
-            'ghost-claimed',
-            '--no-start',
-        );
-        assert.equal(result.code, 1);
-        assert.match(result.stderr, /the Compose project ghost-claimed belongs to \/srv\/other/);
-        assert.deepEqual(
-            ran().filter((call) => /^(up|down|exec|rm) /.test(call)),
-            [],
-        );
-    });
-
     test('a portable bundle: content placed, no database loaded, the Ghost Admin steps named', async () => {
         const result = await install('--import', bundle(local('portable')), '--no-start');
         assert.equal(result.code, 0, result.stderr);

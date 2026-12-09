@@ -562,12 +562,7 @@ async function prepare(
     // directory may already have either.
     await refuseForeignProject(io, project, dir);
     if (shared !== null) {
-        await refuseTaken(
-            io,
-            shared,
-            { project, dir },
-            [intent.domain, intent.adminDomain].filter(Boolean),
-        );
+        await refuseTaken(io, shared, project, [intent.domain, intent.adminDomain].filter(Boolean));
     }
 
     const production = intent.mode === 'production';
@@ -703,7 +698,7 @@ async function createSite(site: Site, created: Created, importing: Importing | n
     await writeGhostEnv(site, created, importing);
     makeDataDirectories(site, created, importing !== null);
     await validateConfiguration(site);
-    await importing?.load(created, site.project, site.profiles, site.ghost.version);
+    await importing?.load(created, site.profiles, site.ghost.version);
     writeSiteRoutes(site, created);
     writeSiteMetadata(site, created);
     if (site.flags.noStart) {
@@ -884,9 +879,9 @@ function writeSiteMetadata(site: Site, created: Created) {
     ok(io, META_FILE, 'installation metadata');
 }
 
-async function startAndVerify({ io, dir, layout, project }: Site, created: Created) {
+async function startAndVerify({ io, dir, layout }: Site, created: Created) {
     heading(io, 'Starting the services');
-    await created.claimProject(project);
+    created.project = true;
     await upAndWait(
         io,
         dir,
@@ -1003,7 +998,7 @@ async function installInfra(target: Target, flags: Flags, requested: Requested):
             io.stdout('\nNot starting: --no-start was given.\n');
         } else {
             heading(io, 'Starting the shared Caddy');
-            await created.claimProject(project);
+            created.project = true;
             await upAndWait(
                 io,
                 dir,

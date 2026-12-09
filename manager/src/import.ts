@@ -292,10 +292,11 @@ export class Importing {
     }
 
     /** The content and the database, once `.env` and ghost.env are written and valid. */
-    load(created: Created, project: string, profiles: string, version: string): Promise<void> {
-        return importSite(this.io, this.dir, this.staged, profiles, version, () =>
-            created.claimProject(project),
-        );
+    load(created: Created, profiles: string, version: string): Promise<void> {
+        return importSite(this.io, this.dir, this.staged, profiles, version, () => {
+            created.project = true;
+            created.save();
+        });
     }
 
     /**
@@ -523,7 +524,7 @@ export async function importSite(
     { root, manifest }: StagedBundle,
     profiles: string,
     version: string,
-    started: () => Promise<void>,
+    started: () => void,
 ): Promise<void> {
     io.stdout('\nImporting the site\n');
     markIncomplete(dir);
@@ -554,9 +555,9 @@ async function importDatabase(
     manifest: Exclude<BundleManifest, { kind: 'portable' }>,
     profiles: string,
     version: string,
-    started: () => Promise<void>,
+    started: () => void,
 ): Promise<void> {
-    await started();
+    started();
     const db = await io.busy('Starting the database', () => composeUp(io, dir, ['db'], profiles));
     if (db.exitCode !== 0) {
         throw new CliError(`the database did not become ready: ${composeError(db)}`);

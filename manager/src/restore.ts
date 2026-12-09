@@ -34,7 +34,7 @@ import {
     stopServices,
 } from './recovery.ts';
 import { heading, ok, printChecks, warn } from './report.ts';
-import { insideSite, resolveConfig, resolveSite, type ResolvedSite } from './resolved.ts';
+import { insideSite, resolveConfig, resolveSite } from './resolved.ts';
 import {
     COMPOSE_FILE,
     COMPOSE_OVERRIDE_FILE,
@@ -48,14 +48,8 @@ import {
     RESTORE_DIR,
     SHARED_CADDY_PROFILE,
     siteFacts,
-    INTERNAL_CADDY,
 } from './site.ts';
-import {
-    findSharedCaddy,
-    ingressDomains,
-    refuseTaken as refuseTakenDomains,
-    refuseNotServing,
-} from './shared.ts';
+import { findSharedCaddy, refuseTaken as refuseTakenDomains, refuseNotServing } from './shared.ts';
 import { verifySite } from './verify.ts';
 
 /** `over`: the backup's own site, replaced. `fresh`: a new, empty directory. */
@@ -90,8 +84,8 @@ export async function restoreSite({ io, context, root, yes }: RestoreInput): Pro
     if (manifest.site.source === 'checkout') {
         await refuseOtherCommit(io, dir, manifest);
     }
-    const resolved = await refuseOtherConfiguration(io, root, dir, manifest);
-    await refuseWithoutSharedCaddy(io, root, dir, resolved);
+    await refuseOtherConfiguration(io, root, dir, manifest);
+    await refuseWithoutSharedCaddy(io, root, manifest.site.project);
     if (existsSync(join(dir, RESTORE_DIR))) {
         throw new CliError(
             `${join(dir, RESTORE_DIR)} is left from a restore that did not finish, and holds the site as\n` +
@@ -343,12 +337,7 @@ function restoredEnv(text: string, dir: string, manifest: BackupManifest): strin
  * there: one installed for them since the backup would share their names
  * with this one, and be answered with either.
  */
-async function refuseWithoutSharedCaddy(
-    io: Io,
-    root: string,
-    dir: string,
-    resolved: ResolvedSite,
-): Promise<void> {
+async function refuseWithoutSharedCaddy(io: Io, root: string, project: string): Promise<void> {
     const settings = env.toRecord(readIfExists(join(root, SITE_FILES_DIR, ENV_FILE)) ?? '');
     if (!hasProfile(settings.COMPOSE_PROFILES ?? '', SHARED_CADDY_PROFILE)) {
         return;
@@ -362,17 +351,10 @@ async function refuseWithoutSharedCaddy(
         );
     }
     refuseNotServing(shared);
-    // Every name the restored Caddy would hold, as Compose resolves the
-    // backup's files: an override's are among them.
-    const names = [
-        ...new Set([
-            ...[settings.INGRESS_HOST, settings.INGRESS_ADMIN_HOST].filter(
-                (name): name is string => name !== undefined && name !== '',
-            ),
-            ...ingressDomains(resolved.services[INTERNAL_CADDY]?.aliases ?? []),
-        ]),
-    ];
-    await refuseTakenDomains(io, shared, { project: resolved.project, dir }, names);
+    const names = [settings.INGRESS_HOST, settings.INGRESS_ADMIN_HOST].filter(
+        (name): name is string => name !== undefined && name !== '',
+    );
+    await refuseTakenDomains(io, shared, project, names);
 }
 
 async function refuseOtherConfiguration(
@@ -380,7 +362,7 @@ async function refuseOtherConfiguration(
     root: string,
     dir: string,
     manifest: BackupManifest,
-): Promise<ResolvedSite> {
+): Promise<void> {
     const text = readIfExists(join(root, SITE_FILES_DIR, ENV_FILE));
     if (text === undefined) {
         throw new CliError(`the backup holds no ${ENV_FILE}. Nothing has been changed.`);
@@ -431,7 +413,6 @@ async function refuseOtherConfiguration(
         throw new CliError(`in the backup's configuration, ${(error as Error).message}`);
     }
     ok(io, 'configuration', "the backup's resolves the images it records");
-    return resolved;
 }
 
 /**
