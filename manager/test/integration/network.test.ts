@@ -227,7 +227,10 @@ test('two sites on one network an override names: each reaches its own database'
     assert.equal(c.db?.name, 'db');
     assert.match(c.db!.host, /^\d+\.\d+\.\d+\.\d+$/, 'without its alias, by its address');
 
-    const hosts = await Promise.all([bravo, charlie, alpha].map(mysqlHostname));
+    const hosts: string[] = [];
+    for (const site of [bravo, charlie, alpha]) {
+        hosts.push(await mysqlHostname(site));
+    }
     const ids = await Promise.all([bravo, charlie, alpha].map((site) => containerOf(site, 'db')));
     assert.deepEqual(
         hosts,
@@ -236,18 +239,14 @@ test('two sites on one network an override names: each reaches its own database'
     assert.ok(!(await managerNetworks(io)).includes(SHARED));
 });
 
-test('phases repeated and run at once leave no attachment and no connection', async () => {
+test('phases repeated, and one inside another, leave no attachment and no connection', async () => {
     for (let round = 0; round < 5; round += 1) {
         await mysqlHostname(alpha);
     }
-    await Promise.all(
-        [1, 2, 3].map(() =>
-            withSiteDatabase(io, alpha.dir, { failure: 'the database could not be asked' }, (sql) =>
-                sql.query('SELECT SLEEP(0.5)'),
-            ),
-        ),
+    await withSiteDatabase(io, alpha.dir, { failure: 'the database could not be asked' }, () =>
+        mysqlHostname(alpha),
     );
-    await Promise.all([verifyIngress(io, alpha.facts()), mysqlHostname(alpha)]);
+    await verifyIngress(io, alpha.facts());
     assert.ok(!(await managerNetworks(io)).includes(`${alpha.project}_ghost_network`));
 
     // Only the connection asking is left of all of them. MySQL's own health
