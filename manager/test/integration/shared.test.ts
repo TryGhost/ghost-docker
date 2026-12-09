@@ -143,8 +143,16 @@ test("the site's Ghost answers through the shared Caddy and its own, told the vi
     assert.equal(answer.location, '/https');
 });
 
-test('a name no site has gets no certificate', async () => {
+test('a name no site has gets no certificate, and no error in the log', async () => {
     await assert.rejects(ask('nobody.test', 2));
+    const logs = await io.docker({
+        method: 'GET',
+        path: `/containers/${shared.container!.id}/logs?stdout=1&stderr=1`,
+    });
+    assert.doesNotMatch(
+        logs.body.toString(),
+        /"level":"error"[^\n]*"logger":"http\.log\.error"[^\n]*nobody\.test/,
+    );
 });
 
 test('a domain another site answers to is refused; a free one, or its own, is not', async () => {
