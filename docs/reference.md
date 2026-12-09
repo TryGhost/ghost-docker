@@ -268,8 +268,8 @@ restored from the snapshot, but after startup there is no backup to go back to.
 Untouched managed files are replaced. Edited files stay beside the release's
 `<file>.new`; compare and merge them. Removed managed files are deleted only if
 untouched. On success, the launcher is pinned to the new release, metadata is
-updated and the snapshot is removed. An edited launcher is kept as
-`ghost-docker.edited` because its pin must be replaced.
+updated and the snapshot is removed. The launcher is always replaced, edited or
+not, because it holds the pin: do not edit it.
 
 The backup stays in `backups/` until you remove it. The lock names the operation
 and start time; a killed update leaves it for you to inspect and remove only

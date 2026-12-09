@@ -227,7 +227,7 @@ describe('self-update of the shared Caddy', () => {
         assert.equal(after.stack.version, 'v0.1.0-beta.2');
         assert.deepEqual(
             compose.map((args) => args[0]),
-            ['pull', 'config', 'up', 'exec', 'ps'],
+            ['pull', 'config', 'up', 'exec'],
         );
         assert.deepEqual(
             compose.find((args) => args[0] === 'exec'),

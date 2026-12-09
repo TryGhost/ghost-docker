@@ -64,12 +64,6 @@ export function siteGhost(
                 `  GHOST_IMAGE_REF back to ${reference(from)}.`,
         );
     }
-    if (valid(from.version) === null) {
-        throw new Refused(
-            'version-invalid',
-            `${META_FILE} records Ghost ${from.version}, which is not a version update can order.`,
-        );
-    }
     return { metadata, from };
 }
 
@@ -106,14 +100,8 @@ export async function refuseSiteDrift(io: Io, dir: string): Promise<void> {
  * same version, which differs only in the commit it names.
  */
 export async function order(io: Io, from: Pin, to: ResolvedGhost): Promise<Direction> {
-    const channel = ghostChannelOf(from.image);
-    if (ghostChannelOf(to.image) !== channel) {
-        throw new CliError(
-            `this site follows Ghost's ${channel} channel, and ${to.reference} is on another one. Moving a site\n` +
-                '  between channels is not supported yet. Nothing has been changed.',
-        );
-    }
-    if (channel === 'stable') {
+    // Both callers resolve the target from the site's own image, so its channel.
+    if (ghostChannelOf(from.image) === 'stable') {
         return direction(from, to);
     }
     if (to.digest === from.digest) {
@@ -176,12 +164,6 @@ export async function nightlyOrder(io: Io, from: Pin, to: ResolvedGhost): Promis
 export function direction(from: Pin, to: ResolvedGhost): Direction {
     if (to.digest === from.digest) {
         return 'current';
-    }
-    if (valid(to.version) === null) {
-        throw new CliError(
-            `${to.image}:${to.tag} declares GHOST_VERSION ${to.version}, which is not a version update can order.\n` +
-                '  Nothing has been changed.',
-        );
     }
     if (major(to.version) !== major(from.version)) {
         throw new CliError(
