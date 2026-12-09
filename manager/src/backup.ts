@@ -600,6 +600,15 @@ export async function readBackup(io: Io, root: string): Promise<BackupManifest> 
         throw new CliError(`${read.reason}. Nothing has been changed.`);
     }
     const { manifest } = read;
+    // The schema names these files apart from `files`; each must be checked too.
+    const wanted = [manifest.content.file, ...manifest.databases.map((database) => database.file)];
+    for (const file of wanted) {
+        if (!(file in manifest.files)) {
+            throw new CliError(
+                `the backup's manifest lists no checksum for ${file}. Nothing has been changed.`,
+            );
+        }
+    }
     await io.busy('Checking every file of the backup against its checksum', async () => {
         for (const [file, checksum] of Object.entries(manifest.files)) {
             const path = join(root, file);

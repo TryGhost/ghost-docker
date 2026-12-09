@@ -227,13 +227,15 @@ with_fake ok env ${fake_socket_env[@]+"${fake_socket_env[@]}"} "$BASH_BIN" "$LAU
 expect_run_arg "ghcr.io/tryghost/ghost-docker:v2.0.0"
 ok "--channel, --release and --to choose the image, and reach the command"
 
-for bad in "--channel nightly" "--channel" "--release 1.2.3" "--release v1.2" "--to v1.2.3-rc.1" "--release v01.2.3" "--channel beta --release v1.0.0"; do
+# The formats are the manager's to check; the launcher refuses only what
+# leaves it unable to choose an image.
+for bad in "--channel" "--release" "--channel beta --release v1.0.0"; do
     # shellcheck disable=SC2086 # split on purpose
     with_fake ok env ${fake_socket_env[@]+"${fake_socket_env[@]}"} "$BASH_BIN" "$LAUNCHER" --dir "$SITE" install $bad
     expect_status 2
     grep -qx 'run' "$FAKE_CALLS" && fail "$bad: the manager was started" "$(cat "$FAKE_CALLS")"
 done
-ok "only stable, beta, vX.Y.Z and vX.Y.Z-beta.N are accepted, before Docker is asked anything"
+ok "a missing value, or a channel and a release together, is refused before Docker is asked anything"
 
 with_fake ok env ${fake_socket_env[@]+"${fake_socket_env[@]}"} "$BASH_BIN" "$WORK/standalone-launcher" --dir "$SITE" version
 expect_run_arg "--pull"

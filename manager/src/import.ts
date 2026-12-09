@@ -23,7 +23,7 @@ import { CliError, UsageError } from './errors.ts';
 import { atomicWrite, readIfExists } from './fs.ts';
 import { MINIMUM_IMPORT_VERSION, resolveExactGhost, type ResolvedGhost } from './ghost.ts';
 import { replaceMailTransport, sourceConfig, type CarriedConfig } from './import/config.ts';
-import { checkRows, countOf, loadFile, withSiteDatabase } from './import/database.ts';
+import { checkRows, countOf, loadFile, tableCount, withSiteDatabase } from './import/database.ts';
 import type { Io } from './io.ts';
 import { ok, warn } from './report.ts';
 import { DATA_DIRS, ENV_FILE, hostOf, type SiteMode } from './site.ts';
@@ -551,8 +551,20 @@ async function importDatabase(
             }
         });
         ok(io, 'schema', `created by Ghost ${version}`);
+    } else {
+        // An override can mount a database that already holds data.
+        const tables = await withSiteDatabase(
+            io,
+            dir,
+            { profiles, failure: 'the database could not be queried' },
+            (sql) => tableCount(sql),
+        );
+        if (tables !== 0) {
+            throw new CliError(
+                `the database already holds ${tables} tables; refusing to load a dump over them`,
+            );
+        }
     }
-    // A dump loads into the database MySQL just created in an empty data directory.
 
     const load = await loadFile(
         io,

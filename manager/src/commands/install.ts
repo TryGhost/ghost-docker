@@ -891,7 +891,7 @@ async function startAndVerify({ io, dir, layout }: Site, created: Created) {
  * its metadata records the stack files, for self-update.
  */
 async function installInfra(target: Target, flags: Flags, requested: Requested): Promise<number> {
-    const { io, context, dir, stack, files } = target;
+    const { io, context, dir, clone, stack, files } = target;
     const release = releaseOf(requested, io.env);
     const existing = await findSharedCaddy(io);
     if (existing !== null) {
@@ -899,6 +899,12 @@ async function installInfra(target: Target, flags: Flags, requested: Requested):
             `this server already has ${describeShared(existing)}, on the network ${existing.network}.\n` +
                 '  Install each production site in its own directory; it joins that Caddy. If that directory no\n' +
                 `  longer holds it, remove the network first: docker network rm ${existing.network}. Nothing has been changed.`,
+        );
+    }
+    if (clone) {
+        throw new CliError(
+            'the shared Caddy is installed from the manager image, into a directory of its own, and this\n' +
+                '  directory is a checkout of the repository. Nothing has been changed.',
         );
     }
     await preflight(io, context);

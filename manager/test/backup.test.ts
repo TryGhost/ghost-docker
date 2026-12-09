@@ -653,6 +653,19 @@ describe('restore over the site', () => {
         assert.deepEqual(compose, []);
     });
 
+    test('a manifest that leaves the content archive out of its checksums is refused before anything changes', async () => {
+        const root = await backUp();
+        const path = join(root, 'manifest.json');
+        const manifest = JSON.parse(readFileSync(path, 'utf8'));
+        delete manifest.files[manifest.content.file];
+        writeFileSync(path, JSON.stringify(manifest));
+        compose = [];
+        const result = await h.run('restore', '--yes', root);
+        assert.equal(result.code, 1);
+        assert.match(result.stderr, /lists no checksum for .*Nothing has been changed/);
+        assert.deepEqual(compose, []);
+    });
+
     test('an override the restore replaces is set aside with the rest, and kept when it fails', async () => {
         writeFileSync(join(h.dir, 'compose.custom.yml'), '# as backed up\n');
         setEnv('COMPOSE_FILE', 'compose.yml:compose.custom.yml');
