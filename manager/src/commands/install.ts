@@ -703,12 +703,12 @@ async function createSite(site: Site, created: Created, importing: Importing | n
     await writeGhostEnv(site, created, importing);
     makeDataDirectories(site, created, importing !== null);
     await validateConfiguration(site);
-    await importing?.load(created, site.profiles, site.ghost.version);
+    await importing?.load(created, site.project, site.profiles, site.ghost.version);
     writeSiteRoutes(site, created);
     writeSiteMetadata(site, created);
     if (site.flags.noStart) {
         site.io.stdout('\nNot starting: --no-start was given.\n');
-        await importing?.stop();
+        await importing?.stop(created);
     } else {
         await startAndVerify(site, created);
     }
@@ -886,12 +886,7 @@ function writeSiteMetadata(site: Site, created: Created) {
 
 async function startAndVerify({ io, dir, layout, project }: Site, created: Created) {
     heading(io, 'Starting the services');
-    // Asked again where the name is first used: resolving and writing took a
-    // while, and another directory's installation may have started containers
-    // under it since (two installations for one domain choose one name).
-    // Nothing of this project is this installation's yet, so nothing is taken down.
-    await refuseForeignProject(io, project, dir);
-    created.project = true;
+    await created.claimProject(project);
     await upAndWait(
         io,
         dir,
@@ -1008,9 +1003,7 @@ async function installInfra(target: Target, flags: Flags, requested: Requested):
             io.stdout('\nNot starting: --no-start was given.\n');
         } else {
             heading(io, 'Starting the shared Caddy');
-            // As for a site (startAndVerify): asked again where the name is first used.
-            await refuseForeignProject(io, project, dir);
-            created.project = true;
+            await created.claimProject(project);
             await upAndWait(
                 io,
                 dir,

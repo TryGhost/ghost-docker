@@ -14,7 +14,7 @@ import { atomicWrite, PRIVATE, readIfExists } from './fs.ts';
 import type { Io } from './io.ts';
 import type { Written } from './payload.ts';
 import { removeNetwork } from './docker/client.ts';
-import { foreignProject } from './project.ts';
+import { foreignProject, refuseForeignProject } from './project.ts';
 import { DATA_DIRS, ENV_FILE, GHOST_ENV_FILE, META_FILE, readSettings } from './site.ts';
 
 const journalSchema = z.object({
@@ -72,6 +72,24 @@ export class Created implements Written {
         created.data.push(...recorded.data.filter(inside));
         created.project = recorded.project && existsSync(join(dir, ENV_FILE));
         return created;
+    }
+
+    /**
+     * Before the first Compose operation that creates anything, wherever that
+     * is: a start, or an import loading its database. Whose `project` is was
+     * asked before anything was written, and resolving and writing took a
+     * while: another directory's installation may have started containers
+     * under the name since (two installations for one domain choose one
+     * name). Refused then, with nothing of this project created, so nothing
+     * is taken down.
+     */
+    async claimProject(project: string): Promise<void> {
+        if (this.project) {
+            return;
+        }
+        await refuseForeignProject(this.io, project, this.dir);
+        this.project = true;
+        this.save();
     }
 
     file(path: string) {

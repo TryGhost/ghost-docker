@@ -292,18 +292,21 @@ export class Importing {
     }
 
     /** The content and the database, once `.env` and ghost.env are written and valid. */
-    load(created: Created, profiles: string, version: string): Promise<void> {
-        return importSite(this.io, this.dir, this.staged, profiles, version, () => {
-            created.project = true;
-            created.save();
-        });
+    load(created: Created, project: string, profiles: string, version: string): Promise<void> {
+        return importSite(this.io, this.dir, this.staged, profiles, version, () =>
+            created.claimProject(project),
+        );
     }
 
     /**
      * With --no-start. The import needed the database, and Ghost once for a
-     * rows-only bundle. Nothing is left running; the data stays.
+     * rows-only bundle. Nothing is left running; the data stays. A portable
+     * bundle's import starts nothing, so there is nothing to stop.
      */
-    async stop(): Promise<void> {
+    async stop(created: Created): Promise<void> {
+        if (!created.project) {
+            return;
+        }
         const down = await this.io.busy('Stopping what the import started', () =>
             composeDown(this.io, this.dir),
         );
@@ -520,7 +523,7 @@ export async function importSite(
     { root, manifest }: StagedBundle,
     profiles: string,
     version: string,
-    started: () => void,
+    started: () => Promise<void>,
 ): Promise<void> {
     io.stdout('\nImporting the site\n');
     markIncomplete(dir);
@@ -551,9 +554,9 @@ async function importDatabase(
     manifest: Exclude<BundleManifest, { kind: 'portable' }>,
     profiles: string,
     version: string,
-    started: () => void,
+    started: () => Promise<void>,
 ): Promise<void> {
-    started();
+    await started();
     const db = await io.busy('Starting the database', () => composeUp(io, dir, ['db'], profiles));
     if (db.exitCode !== 0) {
         throw new CliError(`the database did not become ready: ${composeError(db)}`);

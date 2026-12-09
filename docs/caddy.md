@@ -230,11 +230,25 @@ once for one domain are never both left serving it: an install that
 succeeded is still on the network when the other is verified. Which of the
 two is removed is not decided by which started first, and both can be. Two
 such installs choose the same project name, by which Compose takes
-containers: each asks again whose the name is just before it starts, and an
-install that fails removes no container another directory made. An
+containers: each asks again whose the name is before it first starts
+anything, an import's database included, and an install that fails removes
+no container another directory made. An
 install with `--no-start` starts and verifies nothing, so this holds for it
 only from its first `check`. A name added in `compose.override.yml` is
 checked like the site's own.
+
+If an install ends with `the project's containers, left as they are`, another
+directory's install holds the same project name. To recover:
+
+1. Let both commands finish.
+2. The error names the directory the containers were made in. That is the
+   site to keep; run `./ghost-docker check` there.
+3. If its services were stopped, run `docker compose up -d --wait` there,
+   then `check` again.
+4. Leave the failed directory alone until the kept site checks out. Do not
+   run `docker compose down` in it: it would take the kept site's containers.
+5. If the second install was meant to be a different site, run it again with
+   its own domain, or with `--name` for a project name of its own.
 
 ### Restarting and updating it
 
