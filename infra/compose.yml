@@ -17,7 +17,7 @@ x-logging: &default-logging
 
 services:
   caddy:
-    image: caddy:2.10.2-alpine@sha256:953131cfea8e12bfe1c631a36308e9660e4389f0c3dfb3be957044d3ac92d446
+    image: caddy:2.11.9-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0
     restart: ${RESTART_POLICY:-unless-stopped}
     profiles: [infra]
     labels:
