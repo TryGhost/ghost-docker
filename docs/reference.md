@@ -75,10 +75,10 @@ labelled with the directory and project, which no Compose project owns.
 `--email` writes the ACME account to `caddy/global/acme.caddy`. It takes no
 other site option, and writes no `ghost.env` or data directories: there is no
 Ghost. Its metadata records the `infra` mode, no Ghost, and the stack files,
-for `self-update`. It refuses a daemon that already has the network, 80 and
-443 held by a container, and a checkout of the repository. Caddy must start
-and pass its health check; a failure removes everything, the network
-included. Site commands (`check`, `backup`, `update`, `restore`, ...) refuse
+for `self-update`. It refuses a daemon that already has the network, and a
+checkout of the repository. Caddy must start and pass its health check; a
+failure, such as 80 or 443 held by something else, removes everything, the
+network included. Site commands (`check`, `backup`, `update`, `restore`, ...) refuse
 its directory; `config`, `info` and `self-update` work there. Its
 `self-update` takes no backup and pauses no writers: it writes the release's
 files, recreates Caddy and waits for its health check, and on a failure puts

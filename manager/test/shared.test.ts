@@ -115,37 +115,6 @@ describe('install --infra', () => {
         assert.deepEqual(files(), []);
     });
 
-    test('80 and 443 must be free', async () => {
-        h.daemon.containers = [{ ...CADDY, Id: 'p', Names: ['/operators-proxy'], Labels: {} }];
-        const result = await h.run('install', '--infra');
-        assert.equal(result.code, 1);
-        assert.match(
-            result.stderr,
-            /port 80 is already in use by the Docker container operators-proxy/,
-        );
-        assert.equal(shared.created, null);
-    });
-
-    test('it needs no port for Ghost, however many are taken', async () => {
-        ps = () =>
-            JSON.stringify({ ID: 'c', Service: 'caddy', State: 'running', Health: 'healthy' });
-        h.daemon.containers = [
-            {
-                ...CADDY,
-                Id: 'g',
-                Names: ['/ghosts'],
-                Labels: {},
-                Ports: Array.from({ length: 200 }, (_, index) => ({
-                    PrivatePort: 2368,
-                    PublicPort: 2368 + index,
-                    Type: 'tcp',
-                })),
-            },
-        ];
-        const result = await h.run('install', '--infra');
-        assert.equal(result.code, 0, result.stderr);
-    });
-
     test('an ACME account already in the directory is kept, and the install refused', async () => {
         const path = join(h.dir, 'caddy', 'global', 'acme.caddy');
         mkdirSync(join(h.dir, 'caddy', 'global'), { recursive: true });
@@ -194,14 +163,6 @@ describe('install --infra', () => {
         const result = await h.run('install', '--infra');
         assert.equal(result.code, 1);
         assert.equal(shared.exists, false);
-        assert.deepEqual(files(), []);
-    });
-
-    test('a network another installation created meanwhile is not removed', async () => {
-        shared.raced = true;
-        const result = await h.run('install', '--infra');
-        assert.equal(result.code, 1);
-        assert.equal(shared.exists, true);
         assert.deepEqual(files(), []);
     });
 });

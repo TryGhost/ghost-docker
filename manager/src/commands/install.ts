@@ -620,41 +620,15 @@ async function sitePorts(
         : null;
     const wanted = [
         port,
-        // Caddy's, for a site with its own. The shared Caddy asks for its own (installInfra).
         ...(layout === 'production' ? [PRODUCTION_PORTS.http, PRODUCTION_PORTS.https] : []),
     ];
-    refuseHeldPorts(io, taken, wanted, port);
-    // A running container's port was refused above, so whatever listens here
-    // is not Docker publishing this daemon's own port.
-    if (requested !== undefined && (await io.hostListens(port))) {
-        throw new CliError(
-            `port ${port} is already in use on this host by something outside Docker, such as a\n` +
-                '  Ghost-CLI site (`ghost ls` lists those). Docker here would publish the site on it\n' +
-                '  anyway, and the other program would keep answering. Choose another port with --port.\n' +
-                '  Nothing has been changed.',
-        );
-    }
-    return { port, mailpitPort };
-}
-
-/**
- * Refuses ports a running container holds, and warns of ones a stopped
- * container would take back. `ghost` is Ghost's among them, for a site; the
- * shared Caddy has no Ghost, and asks for Caddy's alone.
- */
-function refuseHeldPorts(
-    io: Io,
-    taken: Awaited<ReturnType<typeof takenPorts>>,
-    wanted: readonly number[],
-    ghost?: number,
-): void {
     const holders = taken.holders(wanted);
     if (holders.size > 0) {
         throw new CliError(
             `${[...holders.values()].join('\n  ')}\n` +
-                (ghost !== undefined && holders.has(ghost)
+                (holders.has(port)
                     ? `  Choose another port for Ghost with --port.`
-                    : '  Caddy needs ports 80 and 443. Free them first.') +
+                    : '  A production site needs ports 80 and 443 for Caddy. Free them first.') +
                 '\n  Nothing was stopped. Nothing has been changed.',
         );
     }
@@ -666,6 +640,17 @@ function refuseHeldPorts(
             detail,
         })),
     );
+    // A running container's port was refused above, so whatever listens here
+    // is not Docker publishing this daemon's own port.
+    if (requested !== undefined && (await io.hostListens(port))) {
+        throw new CliError(
+            `port ${port} is already in use on this host by something outside Docker, such as a\n` +
+                '  Ghost-CLI site (`ghost ls` lists those). Docker here would publish the site on it\n' +
+                '  anyway, and the other program would keep answering. Choose another port with --port.\n' +
+                '  Nothing has been changed.',
+        );
+    }
+    return { port, mailpitPort };
 }
 
 /** The first port no container publishes and, where that can be told, nothing on the host holds. */
@@ -923,7 +908,6 @@ async function installInfra(target: Target, flags: Flags, requested: Requested):
         );
     }
     await preflight(io, context);
-    refuseHeldPorts(io, await takenPorts(io), [PRODUCTION_PORTS.http, PRODUCTION_PORTS.https]);
     const pin = await io.busy('Resolving the manager image', () => managerPin(io, context));
     const project = flags.name ?? INFRA_PROJECT;
     await refuseForeignProject(io, project, dir);
@@ -971,7 +955,6 @@ async function installInfra(target: Target, flags: Flags, requested: Requested):
             [INFRA_DIR_LABEL]: dir,
             [INFRA_PROJECT_LABEL]: project,
         });
-        // Only now: one another installation created meanwhile is not this one's to remove.
         created.network = INGRESS_NETWORK;
         ok(io, 'network', `${INGRESS_NETWORK}, which the Caddy of each site behind it joins`);
         created.file(join(dir, META_FILE));

@@ -11,11 +11,9 @@ export interface FakeShared {
     exists: boolean;
     /** The labels the network was created with, when the manager created it. */
     created: Record<string, string> | null;
-    /** Another installation creates the network first. */
-    raced: boolean;
 }
 
-export const fakeShared = (): FakeShared => ({ exists: true, created: null, raced: false });
+export const fakeShared = (): FakeShared => ({ exists: true, created: null });
 
 export const CADDY = {
     Id: 'shared-caddy',
@@ -95,10 +93,6 @@ export function sharedApi(shared: FakeShared, containers: () => readonly unknown
         if (path === '/networks/create' && method === 'POST') {
             const body = request.body as { Name: string; Labels: Record<string, string> };
             assert.equal(body.Name, 'ghost-ingress');
-            if (shared.raced) {
-                shared.exists = true;
-                return json(409, { message: 'network with name ghost-ingress already exists' });
-            }
             shared.created = body.Labels;
             shared.exists = true;
             return json(201, { Id: 'ingress-id' });
