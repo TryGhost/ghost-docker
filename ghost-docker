@@ -38,32 +38,10 @@ readonly GD_PINNED_IMAGE=""
 # Replaced with the channel the site follows (stable, beta or edge), which
 # `self-update` resolves when no other release is named.
 readonly GD_PINNED_CHANNEL=""
-# How long Docker may take to answer before it is treated as not running. A
-# daemon that has wedged stops answering rather than returning an error.
-GD_DOCKER_TIMEOUT=${GD_DOCKER_TIMEOUT:-20}
 
 die() {
     printf 'error: %s\n' "$1" >&2
     exit "${2:-1}"
-}
-
-# with_deadline SECONDS COMMAND...
-# 124 when the command had to be killed. `timeout(1)` is not on macOS.
-with_deadline() {
-    local seconds=$1 pid waited=0
-    shift
-    "$@" &
-    pid=$!
-    while kill -0 "$pid" 2>/dev/null; do
-        if ((waited >= seconds)); then
-            kill -9 "$pid" 2>/dev/null
-            wait "$pid" 2>/dev/null
-            return 124
-        fi
-        sleep 1
-        waited=$((waited + 1))
-    done
-    wait "$pid"
 }
 
 # --- Options that belong to the launcher ------------------------------------
@@ -139,29 +117,17 @@ while (($#)); do
     shift
 done
 
-# Only the release formats that are published; the manager checks them again.
-case $channel in
-    '' | stable | beta) ;;
-    *) die "--channel must be stable or beta: got '$channel'" 2 ;;
-esac
-if [[ -n $release ]] && ! [[ $release =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-beta\.(0|[1-9][0-9]*))?$ ]]; then
-    die "a release is vX.Y.Z or vX.Y.Z-beta.N: got '$release'" 2
-fi
+# The manager checks the values themselves; one that names no published image
+# fails at the pull.
 [[ -z $channel || -z $release ]] || die "choose a channel or a release, not both" 2
 
 # --- Can Docker be used? ----------------------------------------------------
 #
 # These are the only checks that cannot run in the manager, because without
-# them there is no manager. Each says what to do next.
+# them there is no manager. Each says what to do next. (On Windows, run this
+# inside WSL2: docs/install.md.)
 
 host_os=$(uname -s 2>/dev/null || printf 'unknown')
-case $host_os in
-    MINGW* | MSYS* | CYGWIN*)
-        die "this shell ($host_os) cannot run ghost-docker.
-  On Windows, run it inside WSL2: install Docker Desktop with the WSL2 backend,
-  open a WSL terminal, and run ./ghost-docker there."
-        ;;
-esac
 
 command -v docker >/dev/null 2>&1 ||
     die "Docker is not installed, or is not on the PATH.
@@ -169,20 +135,11 @@ command -v docker >/dev/null 2>&1 ||
 
 # Access is established by asking the daemon, never from group membership:
 # neither rootless Docker nor a remote DOCKER_HOST involves the docker group.
-rc=0
-security=$(with_deadline "$GD_DOCKER_TIMEOUT" docker info --format '{{.SecurityOptions}}' 2>/dev/null </dev/null) || rc=$?
-if ((rc == 124)); then
-    die "the Docker daemon did not answer within ${GD_DOCKER_TIMEOUT} seconds.
-  It may be starting, or stuck. Wait for it to report running, or restart it."
-elif ((rc != 0)); then
+# Docker's own error, printed above this, says why it could not.
+security=$(docker info --format '{{.SecurityOptions}}' </dev/null) ||
     die "the Docker daemon is not reachable.
   Start Docker and try again. If it is running, this user may not be allowed to use it:
   check \`docker info\`."
-fi
-
-with_deadline "$GD_DOCKER_TIMEOUT" docker compose version >/dev/null 2>&1 </dev/null ||
-    die "the Docker Compose plugin is not installed.
-  ghost-docker sites are run with \`docker compose\`. See https://docs.docker.com/compose/install/"
 
 rootless=0
 case $security in *rootless*) rootless=1 ;; esac

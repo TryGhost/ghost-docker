@@ -34,10 +34,8 @@ cat >"$FAKE/docker" <<'FAKE_DOCKER'
 { printf 'CALL\n'; for arg in "$@"; do printf '%s\n' "$arg"; done; } >>"$FAKE_CALLS"
 case "$FAKE_DOCKER:$1" in
     down:info) echo "Cannot connect to the Docker daemon" >&2; exit 1 ;;
-    hang:info) sleep 30; exit 0 ;;
     rootless:info) echo "[name=seccomp,profile=builtin name=rootless]"; exit 0 ;;
     *:info) echo "[name=seccomp,profile=builtin]"; exit 0 ;;
-    nocompose:compose) echo "docker: 'compose' is not a docker command." >&2; exit 1 ;;
     *:compose) echo "Docker Compose version v2.40.3"; exit 0 ;;
     *:context) echo "${FAKE_ENDPOINT:-unix:///var/run/docker.sock}"; exit 0 ;;
     *:build) echo "sha256:built"; exit 0 ;;
@@ -84,30 +82,9 @@ step "The daemon is not running"
 with_fake down "$BASH_BIN" "$LAUNCHER" --dir "$SITE" version
 expect_status 1
 expect_output 'the Docker daemon is not reachable'
+expect_output 'Cannot connect to the Docker daemon'
 refute_output 'docker run'
-ok "says so, and starts nothing"
-
-step "The daemon does not answer"
-with_fake hang env GD_DOCKER_TIMEOUT=1 "$BASH_BIN" "$LAUNCHER" --dir "$SITE" version
-expect_status 1
-expect_output 'did not answer within 1 seconds'
-ok "gives up after the deadline instead of hanging"
-
-step "Compose is not installed"
-with_fake nocompose "$BASH_BIN" "$LAUNCHER" --dir "$SITE" version
-expect_status 1
-expect_output 'the Docker Compose plugin is not installed'
-ok "says so"
-
-step "A shell that cannot run it"
-GITBASH=$WORK/gitbash-bin
-mkdir "$GITBASH"
-printf '#!/bin/sh\necho MINGW64_NT-10.0-22631\n' >"$GITBASH/uname"
-chmod +x "$GITBASH/uname"
-run env PATH="$GITBASH:$FAKE:$PATH" FAKE_DOCKER=ok "$BASH_BIN" "$LAUNCHER" version
-expect_status 1
-expect_output 'WSL2'
-ok "Git Bash is pointed at WSL2"
+ok "says so, with Docker's own reason, and starts nothing"
 
 step "The site directory"
 with_fake ok "$BASH_BIN" "$LAUNCHER" --dir "$WORK/no-such-directory" version

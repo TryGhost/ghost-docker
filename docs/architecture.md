@@ -22,8 +22,8 @@ meaning rather than maintaining another field list.
 
 ## Launcher and manager
 
-The host runs the bash launcher, `ghost-docker`. It checks Docker availability,
-daemon access and the Compose plugin, selects a manager image, mounts inputs,
+The host runs the bash launcher, `ghost-docker`. It checks Docker availability
+and daemon access, selects a manager image, mounts inputs,
 attaches a terminal and passes the manager's exit code through. Everything that
 can run after the image starts belongs in the manager. The launcher must remain
 compatible with bash 3.2; Windows uses WSL2.
