@@ -337,11 +337,18 @@ export const listCommand = defineCommand({
         if (sites.length === 0) {
             io.stdout('No ghost-docker site has containers on this host.\n');
         } else {
-            const row = (...cells: string[]) =>
-                `${cells[0]!.padEnd(28)} ${cells[1]!.padEnd(12)} ${cells[2]!.padEnd(20)} ${cells[3]}\n`;
-            io.stdout(row('SITE', 'MODE', 'STATUS', 'DIRECTORY'));
-            for (const site of sites) {
-                io.stdout(row(site.name, modes.get(site.name)!, site.status, site.dir));
+            const rows = [
+                ['SITE', 'MODE', 'STATUS', 'DIRECTORY'],
+                ...sites.map((site) => [site.name, modes.get(site.name)!, site.status, site.dir]),
+            ];
+            // A production site's name is as long as its domain.
+            const widths = [0, 1, 2].map((column) =>
+                Math.max(...rows.map((cells) => cells[column]!.length)),
+            );
+            for (const cells of rows) {
+                io.stdout(
+                    `${cells.map((cell, column) => (column < 3 ? cell.padEnd(widths[column]!) : cell)).join('  ')}\n`,
+                );
             }
             if ([...modes.values()].includes(SHARED_CADDY_PROFILE)) {
                 io.stdout(

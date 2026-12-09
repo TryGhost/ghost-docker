@@ -498,6 +498,9 @@ describe('list', () => {
         assert.match(result.stdout, /^ghost-infra +infra /m);
         assert.match(result.stdout, /^ghost-solo-com +production /m);
         assert.match(result.stdout, /shared-caddy is a production site behind the shared Caddy/);
+        // Columns line up, however long a site's name is.
+        const table = result.stdout.split('\n').slice(0, 4);
+        assert.equal(new Set(table.map((line) => line.search(/DIRECTORY|\/srv\//))).size, 1);
     });
 });
 
