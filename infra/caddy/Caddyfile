@@ -1,0 +1,70 @@
+# The shared Caddy: ports 80 and 443 and the certificates of every production
+# site on this server. This file is tracked and should not be edited.
+#
+# It names no site. A request for example.com goes to whichever container
+# answers to example.com.ghost.internal on the network ghost-ingress: that
+# site's own Caddy, which holds its routes (caddy/sites/site.caddy in the
+# site's directory). Installing, changing or removing a site changes nothing
+# here, and needs no reload.
+#
+# Add global options (the ACME account's email, a DNS provider, ...) as .caddy
+# files in caddy/global/, and sites of your own as .caddy files in
+# caddy/custom/; a site named there is served by its own block, not passed on.
+# After changing any of them:
+#
+#   docker compose exec caddy caddy reload --config /etc/caddy/Caddyfile
+
+{
+	# A certificate is obtained when a name is first asked for, and only for
+	# a name a site answers to, or one whose certificate is already held
+	# (below).
+	on_demand_tls {
+		ask http://127.0.0.1:2020/
+	}
+
+	import /etc/caddy/global/*.caddy
+}
+
+# Asked by Caddy itself before it obtains or uses a certificate for ?domain=.
+http://127.0.0.1:2020 {
+	bind 127.0.0.1
+
+	# A name whose certificate is already here keeps it while its site is
+	# down, so a visitor is told so (below) rather than refused at TLS.
+	@held file {
+		root /data/caddy/certificates
+		try_files /*/{query.domain}/{query.domain}.crt
+	}
+	respond @held 200
+
+	# Any other name: allowed only when a site's Caddy is on the network
+	# under it.
+	reverse_proxy {query.domain}.ghost.internal:80 {
+		handle_response {
+			respond 200
+		}
+	}
+
+	# No site has the name: refused, which is not an error worth a log line
+	# for every name a stranger asks this server for.
+	handle_errors {
+		respond 403
+	}
+}
+
+import /etc/caddy/custom/*.caddy
+
+# Every other name. `.ghost.internal` resolves on ghost-ingress only, so a
+# name no site has is never passed to another host.
+https:// {
+	tls {
+		on_demand
+	}
+
+	reverse_proxy {host}.ghost.internal:80
+
+	# The site's Caddy is not there: its containers are not running.
+	handle_errors 502 {
+		respond "This site is not running right now." 502
+	}
+}

@@ -1,5 +1,7 @@
 // `install`: a local or production site, configured, started and verified.
-// A production site has Caddy, or with --no-caddy, the operator's own proxy.
+// A production site has Caddy, or with --no-caddy, the operator's own proxy;
+// with --infra, the shared Caddy (shared.ts), and on a server that has one, a
+// production site's own Caddy is put behind it.
 // `run` takes the parts in order, each a function of its own: refusals that
 // need nothing; with --import, the bundle (import.ts); preflight, ports, the
 // exact Ghost image and a free project name, still changing nothing; then
@@ -9,8 +11,9 @@
 import { randomBytes } from 'node:crypto';
 import { existsSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { ACME_EMAIL, isHostname, SITE_FILE, writeRoutes } from '../caddy.ts';
-import { ALL_PROFILES, compose, upAndWait } from '../compose.ts';
+import { ACME_EMAIL, isHostname, SHARED_GLOBAL_FILE, SITE_FILE, writeRoutes } from '../caddy.ts';
+import { ALL_PROFILES, compose, composePs, upAndWait } from '../compose.ts';
+import { createNetwork, MANAGED_LABEL } from '../docker/client.ts';
 import { z } from 'zod';
 import { defineCommand, flag, refused } from '../command.ts';
 import { findingErrors, validate } from '../config.ts';
@@ -28,12 +31,13 @@ import {
 } from '../ghost.ts';
 import { clearUnfinishedImport, Importing, importConflict } from '../import.ts';
 import type { Io, Prompter } from '../io.ts';
-import { installationMetadata, writeMetadata } from '../meta.ts';
+import { infraMetadata, installationMetadata, writeMetadata } from '../meta.ts';
 import {
     isCheckout,
     makeDirectories,
     managerPin,
     payloadConflicts,
+    infraStackDir,
     payloadFiles,
     stackDir,
     writeLauncher,
@@ -45,13 +49,27 @@ import {
     ENV_FILE,
     generatedSettings,
     GHOST_ENV_FILE,
+    INFRA_PROFILE,
+    INTERNAL_CADDY,
     MAILPIT_DATA_DIR,
+    SHARED_CADDY_PROFILE,
     META_FILE,
     profileConflict,
     NO_CADDY_PROFILE,
     type Layout,
     type SiteMode,
 } from '../site.ts';
+import {
+    describeShared,
+    findSharedCaddy,
+    INFRA_DIR_LABEL,
+    INFRA_PROJECT,
+    INFRA_PROJECT_LABEL,
+    INGRESS_NETWORK,
+    refuseTaken,
+    refuseNotServing,
+    type SharedCaddy,
+} from '../shared.ts';
 import { takenPorts } from '../ports.ts';
 import { knownProjects, PROJECT_NAME, projectName, refuseForeignProject } from '../project.ts';
 import { Created } from '../undo.ts';
@@ -206,6 +224,9 @@ const options = z
         release: releaseOption(
             'Install this release, vX.Y.Z or vX.Y.Z-beta.N. The launcher resolves it.',
         ),
+        infra: flag(
+            'Set up the shared Caddy in this directory, for several production sites on this server; each later production install joins it, unless --no-caddy. See docs/caddy.md.',
+        ),
         noPrompt: flag('Never ask: every input must be an option.'),
         noStart: flag('Write the configuration and routes; start nothing.'),
     })
@@ -232,13 +253,37 @@ const options = z
             (flags.ghostImage !== undefined && flags.import !== undefined
                 ? '--ghost-image cannot be combined with --import: an import runs on the published Ghost release'
                 : null) ??
-            (flags.import === undefined ? null : importConflict(flags));
+            (flags.import === undefined ? null : importConflict(flags)) ??
+            (flags.infra ? infraConflict(flags) : null);
         if (conflict !== null) {
             ctx.addIssue({ code: 'custom', message: conflict });
         }
     });
 
 type Flags = z.output<typeof options>;
+
+/** The options --infra cannot take: it sets up Caddy alone, for sites installed after it. */
+function infraConflict(flags: Flags): string | null {
+    const given = (
+        [
+            ['--local', flags.local],
+            ['--domain', flags.domain !== undefined],
+            ['--admin-domain', flags.adminDomain !== undefined],
+            ['--no-caddy', flags.noCaddy],
+            ['--port', flags.port !== undefined],
+            ['--version', flags.version !== undefined],
+            ['--ghost-image', flags.ghostImage !== undefined],
+            ['--ghost-channel', flags.ghostChannel !== 'stable'],
+            ['--with', flags.with.length > 0],
+            ['--import', flags.import !== undefined],
+        ] as const
+    )
+        .filter(([, set]) => set)
+        .map(([option]) => option);
+    return given.length === 0
+        ? null
+        : `--infra sets up the shared Caddy alone, so it takes no ${given.join(', ')}; install each site afterwards, in its own directory`;
+}
 
 // --- What to install ---------------------------------------------------------
 
@@ -372,8 +417,12 @@ interface Site extends Target {
     /** The manager image the launcher is pinned to; none in a checkout. */
     readonly pin: string | null;
     readonly project: string;
+    /** Its intent's layout, or behind the shared Caddy, `shared-caddy`. */
+    readonly layout: Layout;
     readonly profiles: string;
     readonly production: boolean;
+    /** The shared Caddy this production site is installed behind, if the server has one. */
+    readonly shared: SharedCaddy | null;
     readonly url: string;
     /** This manager's release, and the channel the site follows. */
     readonly release: ManagerRelease;
@@ -387,6 +436,9 @@ export const installCommand = defineCommand({
         const release = requestedRelease(flags.channel, flags.release, '--release');
         const context = siteContext(io);
         const dir = context.siteDir;
+        if (flags.infra) {
+            return installInfra(refuseOccupied(io, context, dir, true), flags, release);
+        }
         await clearUnfinishedImport(io, context, dir, flags.import !== undefined);
         const target = refuseOccupied(io, context, dir);
 
@@ -414,8 +466,12 @@ export const installCommand = defineCommand({
     },
 });
 
-/** Refuses a directory that already holds a site, or files the payload would write over. */
-function refuseOccupied(io: Io, context: Context, dir: string): Target {
+/** The files installation writes that are in no payload, by what is installed. */
+const ACME_FILE = join('caddy', 'global', 'acme.caddy');
+const GENERATED = { site: [SITE_FILE, SHARED_GLOBAL_FILE], infra: [ACME_FILE] };
+
+/** Refuses a directory that already holds a site, or files installation would write over. */
+function refuseOccupied(io: Io, context: Context, dir: string, infra = false): Target {
     for (const file of [ENV_FILE, META_FILE]) {
         if (existsSync(join(dir, file))) {
             throw new CliError(
@@ -425,16 +481,19 @@ function refuseOccupied(io: Io, context: Context, dir: string): Target {
         }
     }
     const clone = isCheckout(context, dir);
-    const stack = stackDir(io.env);
+    const stack = infra ? infraStackDir(io.env) : stackDir(io.env);
     const files = clone ? [] : payloadFiles(stack);
-    if (!clone) {
-        const conflicts = payloadConflicts(dir, files);
-        if (conflicts.length > 0) {
-            throw new CliError(
-                `${dir} already has ${conflicts.slice(0, 5).join(', ')}${conflicts.length > 5 ? ', …' : ''}, which installation would write.\n` +
-                    '  Install into a new, empty directory, or move these aside. Nothing has been changed.',
-            );
-        }
+    // The payload, and what installation generates beside it, which a
+    // failed one would otherwise remove as its own.
+    const conflicts = [
+        ...(clone ? [] : payloadConflicts(dir, files)),
+        ...(infra ? GENERATED.infra : GENERATED.site).filter((file) => existsSync(join(dir, file))),
+    ];
+    if (conflicts.length > 0) {
+        throw new CliError(
+            `${dir} already has ${conflicts.slice(0, 5).join(', ')}${conflicts.length > 5 ? ', …' : ''}, which installation would write.\n` +
+                '  Install into a new, empty directory, or move these aside. Nothing has been changed.',
+        );
     }
     for (const data of [...DATA_DIRS, MAILPIT_DATA_DIR]) {
         const path = join(dir, data);
@@ -464,9 +523,23 @@ async function prepare(
     if (intent.services.includes('supervisor')) {
         await refuseUnsupportedDaemon(io, context);
     }
+    // A production site with Caddy, on a server with the shared Caddy, is
+    // installed behind it.
+    const shared = intent.layout === 'production' ? await findSharedCaddy(io) : null;
+    if (shared !== null) {
+        refuseNotServing(shared);
+        if (flags.email !== undefined) {
+            throw new UsageError(
+                `--email is the ACME account of the Caddy that obtains certificates, which for this site is\n` +
+                    `  ${describeShared(shared)}: set it there (caddy/global/, docs/caddy.md#the-shared-caddy).`,
+            );
+        }
+        ok(io, 'shared caddy', `${describeShared(shared)} will serve this site`);
+    }
+    const layout: Layout = shared === null ? intent.layout : SHARED_CADDY_PROFILE;
     const { port, mailpitPort } = await sitePorts(
         io,
-        intent.layout,
+        layout,
         flags.port,
         intent.services.includes('mailpit'),
     );
@@ -488,11 +561,14 @@ async function prepare(
     // A production name is the domain's, and --name is the operator's: another
     // directory may already have either.
     await refuseForeignProject(io, project, dir);
+    if (shared !== null) {
+        await refuseTaken(io, shared, project, [intent.domain, intent.adminDomain].filter(Boolean));
+    }
 
     const production = intent.mode === 'production';
     return {
         ...target,
-        files: clone ? [] : payloadFiles(target.stack, intent.layout),
+        files: clone ? [] : payloadFiles(target.stack, layout),
         flags,
         intent,
         port,
@@ -500,8 +576,10 @@ async function prepare(
         ghost,
         pin,
         project,
-        profiles: [intent.layout, ...intent.services].join(','),
+        layout,
+        profiles: [layout, ...intent.services].join(','),
         production,
+        shared,
         url: production ? `https://${intent.domain}` : `http://localhost:${port}`,
         release,
     };
@@ -610,7 +688,7 @@ async function createSite(site: Site, created: Created, importing: Importing | n
     writeSiteMetadata(site, created);
     if (site.flags.noStart) {
         site.io.stdout('\nNot starting: --no-start was given.\n');
-        await importing?.stop();
+        await importing?.stop(created);
     } else {
         await startAndVerify(site, created);
     }
@@ -628,7 +706,7 @@ function writeStack(site: Site, created: Created) {
     ok(
         io,
         'stack files',
-        `compose.yml, ${site.intent.layout === 'production' ? 'caddy/, mysql-init/, tinybird/' : 'mysql-init/'} from the manager image`,
+        `compose.yml, ${site.layout === 'production' || site.layout === SHARED_CADDY_PROFILE ? 'caddy/, mysql-init/, tinybird/' : 'mysql-init/'} from the manager image`,
     );
     writeLauncher(dir, io.env, { image: pin!, channel: site.release.channel }, created);
     created.save();
@@ -731,24 +809,33 @@ async function validateConfiguration({ io, dir, intent }: Site) {
     ok(io, 'configuration', `.env and ghost.env are valid for a ${intent.mode} site`);
 }
 
-/** A production site's Caddy routes. Written once; from here on the file is the operator's. */
-function writeSiteRoutes({ io, dir, project, intent }: Site, created: Created) {
-    if (intent.layout !== 'production') {
+/**
+ * A production site's Caddy routes. Behind the shared Caddy they are served
+ * over plain HTTP, and the site's Caddy is told to trust it (caddy.ts).
+ * Written once; from here on the files are the operator's.
+ */
+function writeSiteRoutes({ io, dir, layout, project, intent }: Site, created: Created) {
+    if (layout !== 'production' && layout !== SHARED_CADDY_PROFILE) {
         return;
     }
     const { domain, adminDomain, email, services } = intent;
+    const shared = layout === SHARED_CADDY_PROFILE;
     created.file(join(dir, SITE_FILE));
+    if (shared) {
+        created.file(join(dir, SHARED_GLOBAL_FILE));
+    }
     writeRoutes(dir, {
         project,
         domain,
         adminDomain,
         email,
         activitypub: services.includes('activitypub'),
+        shared,
     });
     ok(
         io,
         SITE_FILE,
-        `routes for ${[domain, adminDomain].filter(Boolean).join(' and ')}; yours to edit`,
+        `routes for ${[domain, adminDomain].filter(Boolean).join(' and ')}${shared ? ', served to the shared Caddy over HTTP' : ''}; yours to edit`,
     );
 }
 
@@ -777,14 +864,14 @@ function writeSiteMetadata(site: Site, created: Created) {
     ok(io, META_FILE, 'installation metadata');
 }
 
-async function startAndVerify({ io, dir, intent }: Site, created: Created) {
+async function startAndVerify({ io, dir, layout }: Site, created: Created) {
     heading(io, 'Starting the services');
     created.project = true;
     await upAndWait(
         io,
         dir,
         'Pulling images, starting the services and waiting for them to be healthy',
-        (intent.layout === 'production'
+        (layout === 'production'
             ? '  If a port is already in use, choose another for Ghost with --port; a production\n' +
               '  site needs 80 and 443 free for Caddy.'
             : '  If a port is already in use, choose another for Ghost with --port.') +
@@ -793,6 +880,157 @@ async function startAndVerify({ io, dir, intent }: Site, created: Created) {
     ok(io, 'services', 'healthy, by their own health checks');
 
     await verifySite(io, dir);
+}
+
+// --- The shared Caddy ------------------------------------------------------------
+
+/**
+ * `install --infra`: the shared Caddy, alone, in its own directory and
+ * project, on a network of its own that each production site installed after
+ * it joins. Nothing about a site is written, and there is no Ghost to resolve;
+ * its metadata records the stack files.
+ */
+async function installInfra(target: Target, flags: Flags, requested: Requested): Promise<number> {
+    const { io, context, dir, clone, stack, files } = target;
+    const release = releaseOf(requested, io.env);
+    const existing = await findSharedCaddy(io);
+    if (existing !== null) {
+        throw new CliError(
+            `this server already has ${describeShared(existing)}, on the network ${existing.network}.\n` +
+                '  Install each production site in its own directory; it joins that Caddy. If that directory no\n' +
+                `  longer holds it, remove the network first: docker network rm ${existing.network}. Nothing has been changed.`,
+        );
+    }
+    if (clone) {
+        throw new CliError(
+            'the shared Caddy is installed from the manager image, into a directory of its own, and this\n' +
+                '  directory is a checkout of the repository. Nothing has been changed.',
+        );
+    }
+    await preflight(io, context);
+    const pin = await io.busy('Resolving the manager image', () => managerPin(io, context));
+    const project = flags.name ?? INFRA_PROJECT;
+    await refuseForeignProject(io, project, dir);
+
+    const created = new Created(io, context, dir);
+    try {
+        heading(io, 'Writing the shared Caddy');
+        writePayload(dir, stack, files, created);
+        ok(io, 'stack files', 'compose.yml and caddy/ from the manager image');
+        writeLauncher(dir, io.env, { image: pin, channel: release.channel }, created);
+        ok(io, 'ghost-docker', `the launcher, pinned to ${pin}`);
+        if (flags.email !== undefined) {
+            const account = join(dir, ACME_FILE);
+            created.file(account);
+            atomicWrite(
+                account,
+                `# The ACME account, which receives Let's Encrypt's expiry notices.\nemail ${flags.email}\n`,
+                0o644,
+            );
+            ok(io, ACME_FILE, `the ACME account ${flags.email}; yours to edit`);
+        }
+        const path = join(dir, ENV_FILE);
+        created.file(path);
+        atomicWrite(
+            path,
+            env.serializeAll(
+                Object.entries({
+                    COMPOSE_PROFILES: INFRA_PROFILE,
+                    SITE_MODE: INFRA_PROFILE,
+                    COMPOSE_PROJECT_NAME: project,
+                    PROJECT_DIR: dir,
+                    RESTART_POLICY: 'unless-stopped',
+                    HTTP_PORT: String(PRODUCTION_PORTS.http),
+                    HTTPS_PORT: String(PRODUCTION_PORTS.https),
+                }),
+                '# The shared Caddy: Caddy alone, holding ports 80 and 443 for the production sites on\n' +
+                    '# this server. Each site keeps its routes in its own directory; see docs/caddy.md.\n',
+            ),
+            PRIVATE,
+        );
+        ok(io, ENV_FILE, 'the shared Caddy\u2019s settings');
+        // No project owns it, so taking the shared Caddy down leaves its members attached.
+        await createNetwork(io.docker, INGRESS_NETWORK, {
+            [MANAGED_LABEL.split('=')[0]!]: 'true',
+            [INFRA_DIR_LABEL]: dir,
+            [INFRA_PROJECT_LABEL]: project,
+        });
+        created.network = INGRESS_NETWORK;
+        ok(io, 'network', `${INGRESS_NETWORK}, which the Caddy of each site behind it joins`);
+        created.file(join(dir, META_FILE));
+        writeMetadata(
+            dir,
+            infraMetadata({
+                channel: release.channel,
+                source: 'image',
+                stack: { version: release.version, image: pin },
+                project,
+                dir,
+                payload: created.checksums,
+            }),
+        );
+        ok(io, META_FILE, 'installation metadata');
+        const findings = await io.busy('Validating the configuration', () => validate(io, dir));
+        const errors = findingErrors(findings);
+        if (errors) {
+            throw new CliError(
+                `the generated configuration did not validate; please report this:\n${errors}`,
+            );
+        }
+        if (flags.noStart) {
+            io.stdout('\nNot starting: --no-start was given.\n');
+        } else {
+            heading(io, 'Starting the shared Caddy');
+            created.project = true;
+            await upAndWait(
+                io,
+                dir,
+                'Pulling Caddy, starting it and waiting for it to be healthy',
+                '  The shared Caddy needs ports 80 and 443 free. Nothing that was already running was stopped.',
+            );
+            const caddy = (await composePs(io, dir))?.find((state) => state.Service === 'caddy');
+            if (caddy?.Health !== 'healthy') {
+                throw new CliError('Caddy started, but it is not healthy');
+            }
+            ok(io, 'caddy', 'healthy: its admin API answers, with its configuration loaded');
+        }
+    } catch (error) {
+        io.stderr(
+            `\n${describeError(error)}\n\nThe installation did not complete. Removing what it created\n`,
+        );
+        const leftovers = await io.busy('Removing what the installation created', () =>
+            created.remove(),
+        );
+        io.stderr(
+            leftovers.length > 0
+                ? `Some of it could not be removed:\n${leftovers.map((item) => `  ${item}\n`).join('')}`
+                : `${dir} is as it was before. Nothing that was already running was stopped.\n`,
+        );
+        throw new CliError(
+            'installation failed; fix the error above and run the same command again.',
+        );
+    }
+    io.stdout(
+        [
+            '',
+            'The shared Caddy is installed.',
+            '',
+            `  Project      ${project} (${INFRA_PROFILE}), in ${dir}`,
+            `  Network      ${INGRESS_NETWORK}`,
+            '',
+            flags.noStart
+                ? 'Nothing is running. Start it with: docker compose up -d'
+                : 'It serves no site yet. Install each production site in a directory of its own with',
+            ...(flags.noStart
+                ? []
+                : [
+                      './ghost-docker install --domain example.com: its own Caddy joins this one, which',
+                      'obtains its certificate when the domain is first asked for.',
+                  ]),
+            '',
+        ].join('\n'),
+    );
+    return EXIT.ok;
 }
 
 // --- The outcome ----------------------------------------------------------------
@@ -891,6 +1129,11 @@ function printSummary(site: Site, importing: Importing | null) {
             `  Ghost Admin  ${admin}/ghost/`,
             `  Project      ${site.project} (${site.profiles}), in ${site.dir}`,
             `  Ghost        ${ghost.version}, ${ghost.reference}`,
+            ...(site.shared === null
+                ? []
+                : [
+                      `  Ingress      ${describeShared(site.shared)}, through this site's ${INTERNAL_CADDY}`,
+                  ]),
             ...(ghostChannelOf(ghost.image) === 'nightly'
                 ? [
                       `  Channel      nightly: a build of Ghost's main branch, for testing, ${production ? 'which this production site should not run' : 'never for production'}`,

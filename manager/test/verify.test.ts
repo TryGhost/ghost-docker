@@ -204,6 +204,18 @@ describe('a production site', () => {
         assert.match(checks.https!.detail, /Caddy did not answer for example\.com .*ECONNREFUSED/);
     });
 
+    test('so is a handshake that times out: a site’s own Caddy obtains no certificate in one', async () => {
+        caddy['example.com'] = new ServiceUnreachable('timeout', 'no answer within 10 s', {
+            reached: 'tls',
+        });
+        const checks = await verify(PRODUCTION);
+        assert.equal(checks.https!.status, 'error');
+        assert.match(
+            checks.https!.detail,
+            /Caddy did not answer for example\.com .*no answer within/,
+        );
+    });
+
     test("with an admin domain, the site's domain passes on Ghost's redirect of its Admin API there", async () => {
         caddy['example.com'] = serving({
             status: 301,

@@ -36,6 +36,7 @@ WORKDIR /opt/ghost-docker
 COPY compose.yml compose.ipv6.yml .env.example ghost.env.example ./
 COPY caddy ./caddy
 COPY mysql-init ./mysql-init
+COPY infra ./infra
 WORKDIR /opt/ghost-docker/manager
 COPY manager/src ./src
 COPY manager/templates ./templates
@@ -81,6 +82,7 @@ COPY compose.yml compose.ipv6.yml .env.example ghost.env.example /opt/ghost-dock
 COPY caddy /opt/ghost-docker/stack/caddy
 COPY mysql-init /opt/ghost-docker/stack/mysql-init
 COPY tinybird /opt/ghost-docker/stack/tinybird
+COPY infra /opt/ghost-docker/stack/infra
 # The launcher, which install copies into an image-mode site pinned to this
 # image's digest.
 COPY --chmod=0755 ghost-docker /opt/ghost-docker/launcher/ghost-docker

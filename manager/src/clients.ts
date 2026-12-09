@@ -17,9 +17,19 @@ export class ServiceUnreachable extends Error {
      * `http`: a session was set up, and no HTTP answer came back over it.
      */
     readonly stage: 'connect' | 'timeout' | 'tls' | 'http' | 'query';
-    constructor(stage: ServiceUnreachable['stage'], message: string, options?: ErrorOptions) {
+    /**
+     * How far an HTTPS request had got when it timed out: a deadline says
+     * when it gave up, not what it was waiting for. Undefined otherwise.
+     */
+    readonly reached: 'connect' | 'tls' | 'http' | undefined;
+    constructor(
+        stage: ServiceUnreachable['stage'],
+        message: string,
+        options?: ErrorOptions & { reached?: ServiceUnreachable['reached'] },
+    ) {
         super(message, options);
         this.stage = stage;
+        this.reached = options?.reached;
     }
 }
 
@@ -112,7 +122,7 @@ const https: Clients['https'] = ({
     timeoutMs = DEFAULT_TIMEOUT_MS,
 }) =>
     new Promise((resolve, reject) => {
-        let stage: ServiceUnreachable['stage'] = 'connect';
+        let stage: NonNullable<ServiceUnreachable['reached']> = 'connect';
         // Not refused for an untrusted certificate: what it presents is part of
         // the answer, judged by assess().
         const req = request({
@@ -134,7 +144,16 @@ const https: Clients['https'] = ({
             socket.on('connect', () => (stage = 'tls'));
             socket.on('secureConnect', () => (stage = 'http'));
         });
-        req.on('timeout', () => fail('timeout', `no answer within ${seconds(timeoutMs)}`));
+        req.on('timeout', () => {
+            req.destroy();
+            reject(
+                new ServiceUnreachable(
+                    'timeout',
+                    `${host}:${port}: no answer within ${seconds(timeoutMs)}`,
+                    { reached: stage },
+                ),
+            );
+        });
         req.on('error', (error) => fail(stage, error.message, error));
         req.on('response', (response) => {
             const certificate = assess(response.socket as TLSSocket, servername);

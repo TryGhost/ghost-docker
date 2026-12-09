@@ -44,7 +44,14 @@ import {
     runningImages,
     type ResolvedSite,
 } from './resolved.ts';
-import { BACKUPS_DIR, DATA_DIRS, hasProfile, splitProfiles, type SiteFacts } from './site.ts';
+import {
+    BACKUPS_DIR,
+    DATA_DIRS,
+    hasProfile,
+    SHARED_CADDY_PROFILE,
+    splitProfiles,
+    type SiteFacts,
+} from './site.ts';
 import { managerVersion } from './versions.ts';
 
 /** mysqldump's last line, which a dump cut short never has. */
@@ -178,6 +185,9 @@ function notIncluded(site: SiteFacts): string[] {
         lines.push(
             "Caddy's certificates and state, which Caddy obtains again when the site starts",
         );
+    }
+    if (site.layout === SHARED_CADDY_PROFILE) {
+        lines.push('the shared Caddy and the certificates it holds, which are not the site\u2019s');
     }
     if (hasProfile(profiles, 'analytics')) {
         lines.push(

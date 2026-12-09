@@ -18,6 +18,8 @@ backups
 caddy/sites/*.caddy
 caddy/custom/*.caddy
 caddy/global/*.caddy
+infra/caddy/custom/*.caddy
+infra/caddy/global/*.caddy
 docs
 pages
 scripts

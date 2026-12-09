@@ -1,0 +1,60 @@
+---
+# yaml-language-server: $schema=https://raw.githubusercontent.com/compose-spec/compose-spec/main/schema/compose-spec.json
+#
+# Ghost Docker — the shared Caddy: one Caddy holding ports 80 and 443 for
+# several production sites on a server (docs/caddy.md#the-shared-caddy).
+#
+# `./ghost-docker install --infra` writes this file as compose.yml into a
+# directory of its own, with caddy/ beside it. It runs Caddy alone. Each site
+# behind it is a Compose project of its own, with its own Caddy on the network
+# below; nothing here names a site.
+
+x-logging: &default-logging
+  driver: ${LOG_DRIVER:-json-file}
+  options:
+    max-size: ${LOG_MAX_SIZE:-10m}
+    max-file: "${LOG_MAX_FILE:-3}"
+
+services:
+  caddy:
+    image: caddy:2.10.2-alpine@sha256:953131cfea8e12bfe1c631a36308e9660e4389f0c3dfb3be957044d3ac92d446
+    restart: ${RESTART_POLICY:-unless-stopped}
+    profiles: [infra]
+    labels:
+      org.ghost.docker.managed: "true"
+      org.ghost.docker.site: ${COMPOSE_PROJECT_NAME:-ghost-infra}
+      org.ghost.docker.mode: infra
+      org.ghost.docker.lifecycle: long-running
+    logging: *default-logging
+    ports:
+      - "${HTTP_PORT:-80}:80"
+      - "${HTTPS_PORT:-443}:443"
+    volumes:
+      - ./caddy:/etc/caddy
+      - caddy_data:/data
+      - caddy_config:/config
+    # Caddy is up and has loaded its configuration: its admin API answers.
+    # 127.0.0.1, not localhost, which busybox resolves to ::1 first.
+    healthcheck:
+      test: [CMD, wget, -q, -O, /dev/null, "http://127.0.0.1:2019/config/"]
+      interval: 30s
+      timeout: 10s
+      start_period: 30s
+      start_interval: 1s
+      retries: 5
+    networks:
+      - ingress
+
+volumes:
+  # Every site's certificates.
+  caddy_data:
+  caddy_config:
+
+networks:
+  # `install --infra` creates it, and no Compose project owns it, so taking
+  # the shared Caddy down never takes it away from the sites.
+  ingress:
+    # Always ghost-ingress, which the manager finds the shared Caddy by; the
+    # integration tests alone name another.
+    name: ${INGRESS_NETWORK:-ghost-ingress}
+    external: true

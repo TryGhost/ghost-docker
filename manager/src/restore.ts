@@ -40,12 +40,16 @@ import {
     COMPOSE_OVERRIDE_FILE,
     DATA_DIRS,
     ENV_FILE,
+    hasProfile,
+    INFRA_PROFILE,
     MAILPIT_DATA_DIR,
     META_FILE,
     readSettings,
     RESTORE_DIR,
+    SHARED_CADDY_PROFILE,
     siteFacts,
 } from './site.ts';
+import { findSharedCaddy, refuseTaken as refuseTakenDomains, refuseNotServing } from './shared.ts';
 import { verifySite } from './verify.ts';
 
 /** `over`: the backup's own site, replaced. `fresh`: a new, empty directory. */
@@ -81,6 +85,7 @@ export async function restoreSite({ io, context, root, yes }: RestoreInput): Pro
         await refuseOtherCommit(io, dir, manifest);
     }
     await refuseOtherConfiguration(io, root, dir, manifest);
+    await refuseWithoutSharedCaddy(io, root, manifest.site.project);
     if (existsSync(join(dir, RESTORE_DIR))) {
         throw new CliError(
             `${join(dir, RESTORE_DIR)} is left from a restore that did not finish, and holds the site as\n` +
@@ -325,6 +330,33 @@ function restoredEnv(text: string, dir: string, manifest: BackupManifest): strin
  * Compose resolves, in this directory, the files the restore will write
  * (restoredFiles) and the `.env` it will write, as they will be written.
  */
+/**
+ * A site that was behind the shared Caddy is restored behind one: its own
+ * Caddy publishes no port and joins the shared Caddy's network, which must
+ * exist, with the shared Caddy serving on it. Its domains must be no other site's
+ * there: one installed for them since the backup would share their names
+ * with this one, and be answered with either.
+ */
+async function refuseWithoutSharedCaddy(io: Io, root: string, project: string): Promise<void> {
+    const settings = env.toRecord(readIfExists(join(root, SITE_FILES_DIR, ENV_FILE)) ?? '');
+    if (!hasProfile(settings.COMPOSE_PROFILES ?? '', SHARED_CADDY_PROFILE)) {
+        return;
+    }
+    const shared = await findSharedCaddy(io);
+    if (shared === null) {
+        throw new CliError(
+            'this backup is of a site behind the shared Caddy, and this server has none.\n' +
+                '  Set one up first with ./ghost-docker install --infra, in a directory of its own\n' +
+                '  (docs/caddy.md#the-shared-caddy). Nothing has been changed.',
+        );
+    }
+    refuseNotServing(shared);
+    const names = [settings.INGRESS_HOST, settings.INGRESS_ADMIN_HOST].filter(
+        (name): name is string => name !== undefined && name !== '',
+    );
+    await refuseTakenDomains(io, shared, project, names);
+}
+
 async function refuseOtherConfiguration(
     io: Io,
     root: string,
@@ -619,7 +651,12 @@ function writeSiteFiles(
     }
     const metadata = readMetadata(dir);
     const pin = restoredPin(manifest);
-    if (metadata.state === 'present' && (metadata.metadata.site.dir !== dir || pin !== null)) {
+    // A backup is always of a site, never of the shared Caddy.
+    if (
+        metadata.state === 'present' &&
+        metadata.metadata.mode !== INFRA_PROFILE &&
+        (metadata.metadata.site.dir !== dir || pin !== null)
+    ) {
         const recorded = metadata.metadata.ghost;
         writeMetadata(dir, {
             ...metadata.metadata,

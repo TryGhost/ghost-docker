@@ -68,15 +68,23 @@ export interface SiteOptions {
     readonly override?: string;
     /** caddy/sites/site.caddy. */
     readonly caddy?: string;
+    /** More `.env` settings. */
+    readonly env?: readonly [string, string][];
+    /** The shared Caddy's own stack (infra/), rather than a site's. */
+    readonly infra?: boolean;
 }
 
 export function makeSite(io: Io, name: string, options: SiteOptions): TestSite {
     const dir = join(WORK!, name);
     const project = named(name);
     mkdirSync(dir, { recursive: true });
-    cpSync(join(REPO, 'compose.yml'), join(dir, 'compose.yml'));
-    for (const directory of ['caddy', 'mysql-init']) {
-        cpSync(join(REPO, directory), join(dir, directory), { recursive: true });
+    if (options.infra) {
+        cpSync(join(REPO, 'infra'), dir, { recursive: true });
+    } else {
+        cpSync(join(REPO, 'compose.yml'), join(dir, 'compose.yml'));
+        for (const directory of ['caddy', 'mysql-init']) {
+            cpSync(join(REPO, directory), join(dir, directory), { recursive: true });
+        }
     }
     const secret = () => randomBytes(12).toString('hex');
     writeFileSync(
@@ -88,6 +96,7 @@ export function makeSite(io: Io, name: string, options: SiteOptions): TestSite {
             ['URL', options.url ?? 'http://localhost:2368'],
             ['DATABASE_PASSWORD', secret()],
             ['DATABASE_ROOT_PASSWORD', secret()],
+            ...(options.env ?? []),
         ]),
         { mode: 0o600 },
     );

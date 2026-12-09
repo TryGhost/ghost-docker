@@ -13,6 +13,7 @@ import { removeAsRoot } from './asroot.ts';
 import { atomicWrite, PRIVATE, readIfExists } from './fs.ts';
 import type { Io } from './io.ts';
 import type { Written } from './payload.ts';
+import { removeNetwork } from './docker/client.ts';
 import { DATA_DIRS, ENV_FILE, GHOST_ENV_FILE, META_FILE } from './site.ts';
 
 const journalSchema = z.object({
@@ -30,6 +31,8 @@ export class Created implements Written {
     readonly data: string[] = [];
     /** Compose has created something for this project: a network, containers, volumes. */
     project = false;
+    /** The shared Caddy's network, created by `install --infra`. */
+    network: string | null = null;
     /** The import marker, when this is an import. */
     journal: string | null = null;
 
@@ -102,6 +105,11 @@ export class Created implements Written {
                     `the project's containers (docker compose down failed: ${composeError(down, 2)})`,
                 );
             }
+        }
+        if (this.network !== null) {
+            await removeNetwork(this.io.docker, this.network).catch((error: unknown) =>
+                leftovers.push(`the network ${this.network} (${(error as Error).message})`),
+            );
         }
         if (this.data.length > 0) {
             leftovers.push(...(await this.removeData()));

@@ -446,6 +446,74 @@ export async function disconnectNetwork(
     }
 }
 
+const networkInspect = z.object({
+    Id: z.string(),
+    Name: z.string(),
+    Labels: z.record(z.string(), z.string()).nullable().default({}),
+});
+
+export interface NetworkFacts {
+    readonly id: string;
+    readonly name: string;
+    readonly labels: Readonly<Record<string, string>>;
+}
+
+/** `docker network inspect`, or null when the daemon has no network by that name. */
+export async function inspectNetwork(
+    docker: DockerTransport,
+    name: string,
+): Promise<NetworkFacts | null> {
+    try {
+        const network = await call(
+            docker,
+            { method: 'GET', path: `/networks/${encodeURIComponent(name)}` },
+            networkInspect,
+        );
+        // The daemon also matches an ID or its prefix; only the name counts.
+        return network.Name === name
+            ? { id: network.Id, name: network.Name, labels: network.Labels ?? {} }
+            : null;
+    } catch (error) {
+        if (error instanceof DaemonError && error.status === 404) {
+            return null;
+        }
+        throw error;
+    }
+}
+
+/** `docker network create --label ...`: a bridge network. Returns its ID. */
+export async function createNetwork(
+    docker: DockerTransport,
+    name: string,
+    labels: Readonly<Record<string, string>>,
+): Promise<string> {
+    const network = await call(
+        docker,
+        {
+            method: 'POST',
+            path: '/networks/create',
+            body: { Name: name, Driver: 'bridge', Labels: labels, CheckDuplicate: true },
+        },
+        created,
+    );
+    return network.Id;
+}
+
+/** `docker network rm`. A network that is already gone is not an error. */
+export async function removeNetwork(docker: DockerTransport, name: string): Promise<void> {
+    try {
+        await call(
+            docker,
+            { method: 'DELETE', path: `/networks/${encodeURIComponent(name)}` },
+            z.unknown(),
+        );
+    } catch (error) {
+        if (!(error instanceof DaemonError && error.status === 404)) {
+            throw error;
+        }
+    }
+}
+
 // --- One-shot containers ----------------------------------------------------
 
 export interface Bind {

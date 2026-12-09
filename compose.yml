@@ -15,6 +15,8 @@
 #   production  ghost + db + caddy (HTTPS ingress)
 #   no-caddy    ghost + db, a production site behind the operator's own proxy
 #               (nginx, Apache) on 127.0.0.1:${GHOST_PORT}
+#   shared-caddy  ghost + db + caddy-internal, a production site behind the
+#               server's shared Caddy (infra/compose.yml), which holds 80 and 443
 # Optional, per-site profiles: analytics, activitypub, and for local sites
 # mailpit, and `supervisor`, which runs Ghost updates asked for in Ghost Admin
 # (docs/upgrade-supervisor.md).
@@ -35,7 +37,7 @@ services:
     # Do not alter this without updating the Tinybird Sync container as well
     image: ${GHOST_IMAGE_REF:-${GHOST_IMAGE:-ghost}:${GHOST_VERSION:-6-next-alpine}}
     restart: ${RESTART_POLICY:-unless-stopped}
-    profiles: [local, production, no-caddy]
+    profiles: [local, production, no-caddy, shared-caddy]
     labels:
       <<: *site-labels
       org.ghost.docker.lifecycle: long-running
@@ -114,7 +116,7 @@ services:
   db:
     image: mysql:8.0.44@sha256:f37951fc3753a6a22d6c7bf6978c5e5fefcf6f31814d98c582524f98eae52b21
     restart: ${RESTART_POLICY:-unless-stopped}
-    profiles: [local, production, no-caddy]
+    profiles: [local, production, no-caddy, shared-caddy]
     labels:
       <<: *site-labels
       org.ghost.docker.lifecycle: long-running
@@ -186,7 +188,7 @@ services:
     networks:
       - ghost_network
 
-  caddy:
+  caddy: &caddy
     image: caddy:2.10.2-alpine@sha256:953131cfea8e12bfe1c631a36308e9660e4389f0c3dfb3be957044d3ac92d446
     restart: ${RESTART_POLICY:-unless-stopped}
     profiles: [production]
@@ -217,6 +219,22 @@ services:
     networks:
       - ghost_network
 
+  # Behind the shared Caddy (docs/caddy.md#the-shared-caddy): the site's own
+  # Caddy, with the same routes and files, serving plain HTTP and publishing no
+  # port. The shared Caddy holds 80 and 443 and the certificates, and reaches
+  # this one on its network by the site's domains, which are its aliases there.
+  # Nothing else of the site is on that network.
+  caddy-internal:
+    <<: *caddy
+    profiles: [shared-caddy]
+    ports: []
+    networks:
+      ghost_network:
+      ingress:
+        aliases:
+          - ${INGRESS_HOST:-}.ghost.internal
+          - ${INGRESS_ADMIN_HOST:-${INGRESS_HOST:-}}.ghost.internal
+
   traffic-analytics:
     image: ghost/traffic-analytics:1.0.450@sha256:33c0ff8a369040e1455b790cf1711c2ea7f3174bcd26230dc9f7fc77b401816c
     restart: ${RESTART_POLICY:-unless-stopped}
@@ -243,7 +261,7 @@ services:
           - traffic-analytics-${COMPOSE_PROJECT_NAME:-ghost}
 
   activitypub:
-    image: ghcr.io/tryghost/activitypub:1.3.0@sha256:59f0a7470df4ee27b609bd97f4189bf3c6c3f3ecf87f434bbe338fafd5f80070
+    image: ghcr.io/tryghost/activitypub:1.3.7@sha256:5a38227c42b9f2f2beb9add2b2ddfdfe922b63579e474819f3d67f341ca168c0
     restart: ${RESTART_POLICY:-unless-stopped}
     profiles: [activitypub]
     labels:
@@ -316,7 +334,7 @@ services:
   # or failed job stays stopped instead of being restarted by the daemon.
 
   activitypub-migrate:
-    image: ghcr.io/tryghost/activitypub-migrations:1.3.0@sha256:ff5bbf14b71494a95611c6e799d981435b744116c52ad88d20be1d4fef43fa80
+    image: ghcr.io/tryghost/activitypub-migrations:1.3.7@sha256:99cb03c660fd7681678f77fd10a3b5e7c86b7d73e27962d47b11043f32e602fb
     restart: "no"
     profiles: [activitypub]
     labels:
@@ -413,3 +431,10 @@ volumes:
 
 networks:
   ghost_network:
+  # The shared Caddy's network, which `install --infra` creates and no Compose
+  # project owns. Only a site behind the shared Caddy uses it.
+  ingress:
+    # Always ghost-ingress, which the manager finds the shared Caddy by; the
+    # integration tests alone name another.
+    name: ${INGRESS_NETWORK:-ghost-ingress}
+    external: true

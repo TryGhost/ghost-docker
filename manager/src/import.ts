@@ -301,9 +301,13 @@ export class Importing {
 
     /**
      * With --no-start. The import needed the database, and Ghost once for a
-     * rows-only bundle. Nothing is left running; the data stays.
+     * rows-only bundle. Nothing is left running; the data stays. A portable
+     * bundle's import starts nothing, so there is nothing to stop.
      */
-    async stop(): Promise<void> {
+    async stop(created: Created): Promise<void> {
+        if (!created.project) {
+            return;
+        }
         const down = await this.io.busy('Stopping what the import started', () =>
             composeDown(this.io, this.dir),
         );

@@ -14,7 +14,15 @@ import { describeMetadata, readMetadata } from '../meta.ts';
 import { foreignProject, PROJECT_LABEL } from '../project.ts';
 import { failed, printChecks, type Check } from '../report.ts';
 import { imageDrift, observeSite, resolveSite, type ResolvedSite } from '../resolved.ts';
-import { hasProfile, readSettings, RESTORE_DIR } from '../site.ts';
+import { SERVICE_LABEL } from '../shared.ts';
+import {
+    hasProfile,
+    INFRA_PROFILE,
+    INTERNAL_CADDY,
+    SHARED_CADDY_PROFILE,
+    readSettings,
+    RESTORE_DIR,
+} from '../site.ts';
 import { verifyIngress } from '../verify.ts';
 import { installedSite } from './common.ts';
 import { collect } from './doctor.ts';
@@ -310,23 +318,43 @@ export const listCommand = defineCommand({
             io.stderr('error: docker compose ls failed\n');
             return EXIT.failure;
         }
-        const modes = new Map(
-            containers.map((container) => [
-                container.labels[PROJECT_LABEL] ?? '',
-                container.labels['org.ghost.docker.mode'] ?? '',
-            ]),
-        );
+        // The shared Caddy's mode is infra; a production site with a Caddy of
+        // its own for the shared one to reach is behind it.
+        const modes = new Map<string, string>();
+        for (const container of containers) {
+            const project = container.labels[PROJECT_LABEL] ?? '';
+            const behind =
+                modes.get(project) === SHARED_CADDY_PROFILE ||
+                container.labels[SERVICE_LABEL] === INTERNAL_CADDY;
+            modes.set(
+                project,
+                behind ? SHARED_CADDY_PROFILE : (container.labels['org.ghost.docker.mode'] ?? ''),
+            );
+        }
         const sites = projects
             .filter((project) => modes.has(project.name))
             .sort((a, b) => a.name.localeCompare(b.name));
         if (sites.length === 0) {
             io.stdout('No ghost-docker site has containers on this host.\n');
         } else {
-            const row = (...cells: string[]) =>
-                `${cells[0]!.padEnd(28)} ${cells[1]!.padEnd(11)} ${cells[2]!.padEnd(20)} ${cells[3]}\n`;
-            io.stdout(row('SITE', 'MODE', 'STATUS', 'DIRECTORY'));
-            for (const site of sites) {
-                io.stdout(row(site.name, modes.get(site.name)!, site.status, site.dir));
+            const rows = [
+                ['SITE', 'MODE', 'STATUS', 'DIRECTORY'],
+                ...sites.map((site) => [site.name, modes.get(site.name)!, site.status, site.dir]),
+            ];
+            // A production site's name is as long as its domain.
+            const widths = [0, 1, 2].map((column) =>
+                Math.max(...rows.map((cells) => cells[column]!.length)),
+            );
+            for (const cells of rows) {
+                io.stdout(
+                    `${cells.map((cell, column) => (column < 3 ? cell.padEnd(widths[column]!) : cell)).join('  ')}\n`,
+                );
+            }
+            if ([...modes.values()].includes(SHARED_CADDY_PROFILE)) {
+                io.stdout(
+                    `\n${SHARED_CADDY_PROFILE} is a production site behind the shared Caddy (${INFRA_PROFILE}), which holds\n` +
+                        'ports 80 and 443 and passes each request to the site\u2019s own Caddy.\n',
+                );
             }
         }
         io.stdout(

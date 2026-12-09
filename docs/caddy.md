@@ -2,7 +2,9 @@
 
 `./ghost-docker install --domain` writes this site's routes into
 `caddy/sites/site.caddy`, once. From then on the file is yours, as the nginx
-file Ghost-CLI generated was: the manager never rewrites it.
+file Ghost-CLI generated was: the manager never rewrites it. That is so on a
+server with [the shared Caddy](#the-shared-caddy) too: each site behind it
+keeps its routes in its own directory.
 
 ## Layout
 
@@ -32,8 +34,8 @@ A site moved from `main` keeps its own Caddyfile as `caddy/sites/site.caddy`
 main's snippets, which take no arguments, from `caddy/sites/legacy-snippets/`,
 and proxies to bare service names (`ghost:2368`), which resolve on the site's
 own network. Both keep working. Moving to this layout's snippets and aliases,
-as `install` writes them, is optional, and is needed before the site joins a
-shared Caddy.
+as `install` writes them, is optional, and is needed before the site could
+join a shared Caddy.
 
 ## Changing routes
 
@@ -56,7 +58,7 @@ The changes people make most often, inside the site's block:
 | To | Change |
 | --- | --- |
 | Set or change the ACME account email | `tls ops@example.com` (`install --email` writes this line; without it, the line is there commented out) |
-| Serve Ghost Admin on its own domain | add it to the block's addresses (`example.com, admin.example.com {`) and give `SecurityHeaders` the admin domain: `import /etc/caddy/snippets/SecurityHeaders "admin.example.com"`. Set `ADMIN_URL` in `.env` too, then `docker compose up -d` |
+| Serve Ghost Admin on its own domain | add it to the block's addresses (`example.com, admin.example.com {`) and give `SecurityHeaders` the admin domain: `import /etc/caddy/snippets/SecurityHeaders "admin.example.com"`. Set `ADMIN_URL` in `.env` too, then `docker compose up -d`. Ghost has no front page on the admin domain ("Cannot serve /"), so `install --admin-domain` also writes a redirect from it to the site (`@adminRoot` and `redir`), which an existing site does not have until you add it |
 | Route analytics, after adding the `analytics` profile | `import /etc/caddy/snippets/TrafficAnalytics traffic-analytics-<project>:3000` (see [TINYBIRD.md](../TINYBIRD.md)) |
 | Use this site's own ActivityPub, after adding the `activitypub` profile | change the ActivityPub import to `activitypub-<project>:8080` |
 | Redirect `www.` | a block of its own: `www.example.com { redir https://example.com{uri} }` |
@@ -92,3 +94,196 @@ ActivityPub routes are always present. With the `activitypub` profile they
 point at this site's own service; otherwise at the hosted service,
 `https://ap.ghost.org`. ActivityPub, its migration job, database grants,
 storage and serving URL all belong to the site.
+
+## The shared Caddy
+
+Only one program can hold ports 80 and 443, so several production sites on
+one server share one Caddy, as Ghost-CLI's sites shared one nginx. Everything
+else stays each site's own: Ghost, MySQL, ActivityPub, analytics, its routes,
+backups, updates and restores work exactly as they do for a site on its own.
+A local site never uses the shared Caddy, and a server without one runs each
+production site with its own Caddy on 80 and 443, as before.
+
+Set it up once, in a directory of its own, before the sites:
+
+```bash
+mkdir ~/caddy && cd ~/caddy
+curl -fsSL https://docker.ghost.org/install.sh | bash -s -- install --infra --email you@example.com
+```
+
+Then install each site as usual, each in its own directory. On a server with
+the shared Caddy, `install --domain` joins it. A site installed `--no-caddy`
+does not. A domain another site behind it already answers to is refused
+before anything is written. An existing site cannot be moved behind the
+shared Caddy yet; it keeps its own Caddy, which needs 80 and 443, so set the
+shared Caddy up on a server before its first production site.
+
+### How it is connected
+
+The shared Caddy names no site. It holds 80 and 443, obtains every site's
+certificate, and passes each request, whole, to that site's own Caddy.
+
+- The shared Caddy is its own Compose project (`ghost-infra` unless `--name`
+  says otherwise), with a `compose.yml` and `caddy/Caddyfile` of its own.
+  `install --infra` creates the network `ghost-ingress`, which belongs to no
+  Compose project, so taking the shared Caddy down never takes it away from
+  the sites.
+- Each site behind it selects the `shared-caddy` profile. It keeps a Caddy of
+  its own, the service `caddy-internal`, with the same `caddy/` directory as a
+  site on its own: its routes are `caddy/sites/site.caddy` in the site's
+  directory, yours to edit, and in the site's backups. That Caddy publishes
+  no port and serves plain HTTP (the routes' addresses are `http://`).
+- The site's Caddy joins `ghost-ingress` under the site's domains, as
+  `<domain>.ghost.internal` (`INGRESS_HOST` and `INGRESS_ADMIN_HOST` in the
+  site's `.env`). The shared Caddy passes a request for `example.com` to
+  `example.com.ghost.internal`. Nothing else of the site is on that network:
+  not Ghost, not MySQL.
+- A name no site has is never passed anywhere: `.ghost.internal` resolves on
+  that network only. The shared Caddy obtains no certificate for such a name,
+  so a request for it fails at TLS. A name whose site is down, with its
+  certificate already obtained, is answered `502` and "This site is not
+  running right now".
+
+So installing, changing or removing a site writes nothing in the shared
+Caddy's directory and never reloads or restarts it. After editing a site's
+routes, reload that site's Caddy, in the site's directory:
+
+```bash
+docker compose exec caddy-internal caddy reload --config /etc/caddy/Caddyfile
+```
+
+`docker compose down`, in a site's directory, takes that site away; no other
+site is touched. `./ghost-docker check` in a site's directory reports the
+site's own Caddy, the shared Caddy's health, and HTTPS through both.
+`./ghost-docker list` shows the shared Caddy as `infra`, and each site behind
+it as `shared-caddy`.
+
+`install` writes `caddy/global/shared-caddy.caddy` into a site behind the
+shared Caddy. It tells the site's Caddy to trust the shared one, so Ghost
+learns the visitor used HTTPS; without it Ghost redirects to HTTPS for ever.
+
+Ghost is still published on the site's loopback port, so a site behind the
+shared Caddy can be reached without it.
+
+Because each site carries its own Caddy, snippets and routes, sites on
+different releases can route differently; a release that changes a snippet
+changes it for the sites updated to it, and no others.
+
+### Certificates
+
+The shared Caddy obtains a site's certificate when its domain is first asked
+for, not when the site is installed: the first request waits a few seconds
+for it. It obtains one only for a name a site's Caddy answers to on
+`ghost-ingress`, so a stranger pointing a domain at the server gets none.
+A certificate it already holds stays in use, and is renewed while the name is
+still visited, after its site is taken down or removed; one nobody asks for
+expires and is deleted.
+An install or a restore asks for the domain itself when it verifies the
+site. A certificate that takes longer than that request waits, as one does
+whose DNS does not reach the server yet, is reported as **pending**, and the
+site is left installed; `check` reports the change.
+
+The ACME account is the shared Caddy's, for every site: `install --infra
+--email` writes it to `caddy/global/acme.caddy` in its directory, and other
+global options (a DNS provider, an internal CA) go beside it. A site's own
+`install --email` is refused on a server with the shared Caddy, and its
+routes, served over plain HTTP, take no `tls` directive.
+
+### More hostnames for a site
+
+A site's Caddy is reached only by the names it has on `ghost-ingress`. To
+serve a site under another hostname, add it to the site's routes and give
+the site's Caddy the name, in the site's `compose.override.yml`:
+
+```yaml
+services:
+  caddy-internal:
+    networks:
+      ingress:
+        aliases:
+          - www.example.com.ghost.internal
+```
+
+Then `docker compose up -d` in the site's directory.
+
+A name added this way must be no other site's on the server. Nothing checks
+it: `install`, `restore` and `check` look only at a site's own domain and
+admin domain. Two sites given the same name are each answered some of its
+requests; remove it from one of them and run `docker compose up -d` there.
+
+Sites of your own that are not Ghost sites go in the shared Caddy's
+`caddy/custom/`, as for a single site; a name with a block there is served by
+that block and never passed on.
+
+### What it trusts
+
+The shared network is not isolation between sites' Caddies: every container
+on it can reach every site's Caddy, and so every site as a visitor would.
+Ghost, MySQL, ActivityPub and analytics are never on it. Run sites behind one
+Caddy only when you would trust them on one server anyway, as with Ghost-CLI.
+
+The shared Caddy's `caddy_data` volume holds every site's certificates.
+
+A site goes behind the shared Caddy only while it serves: `install` and
+`restore` refuse, before they change anything, one that is stopped or not
+healthy. Start it in its directory first.
+
+Two sites cannot share a domain. `install` and `restore` refuse a domain
+another site's Caddy has, running or stopped, before they change anything.
+A site taken down with `docker compose down` holds no name until it is up
+again, so another site can be installed on its domain meanwhile. Whenever a
+site is verified (after an install, a restore or an update, and by `check`),
+a domain another site also holds is an error named `ingress`, and an
+install that finds one removes what it created.
+
+Do not run two installs that choose the same Compose project name at the
+same time: two for one domain do, and so do two given the same `--name`.
+Compose takes containers by that name, so the two can start over or remove
+each other's containers. If you did:
+
+1. Let both finish.
+2. If one succeeded, run `./ghost-docker check` in its directory. If it
+   passes, keep that site and its data, and install the other again under
+   its own domain or `--name`.
+3. Only if neither succeeded, or neither has anything you want to keep,
+   start over: in each directory run `docker compose down --volumes`, remove
+   what the install left there, and install once.
+
+### Restarting and updating it
+
+Restarting the shared Caddy (`docker compose restart`, or `down` then
+`up -d`, in its directory) interrupts every site behind it for those seconds,
+and brings each back; certificates are kept in its `caddy_data` volume. A
+site's own operations (`update`, `self-update`, `backup`, `restore`,
+`docker compose down`) never restart it.
+
+Its Caddy image is pinned in its `compose.yml`, by the release it was
+installed from. `self-update` does not update the shared Caddy yet, and
+refuses its directory like the other site commands. A site's own `self-update`
+never touches it; each site's own Caddy is updated with the site.
+
+### What to keep a copy of
+
+`./ghost-docker backup` is a site's command, and the shared Caddy's directory
+has none: it holds no site's data, and `install --infra` sets it up again.
+Two things in it are yours, and are not written again:
+
+- `caddy/global/*.caddy`: the ACME account, and any other global options,
+  such as a DNS provider, whose file may hold an API token.
+- `caddy/custom/*.caddy`: sites of your own that are not Ghost sites.
+
+Keep a copy of those if you have edited them, and of `compose.override.yml`
+if you wrote one. The certificates, in the `caddy_data` volume, need no copy:
+Caddy obtains each again when its domain is next asked for. On a server with
+many sites, that is many certificates at once, which Let's Encrypt's limits
+can slow down; Caddy retries until it has them.
+
+### Capacity
+
+Each site's own Caddy uses little memory (about 15 MB idle), and the shared
+one little more. What limits a server is each site's own Ghost and MySQL, and
+ActivityPub and analytics where selected, which cost what they would on a
+server of their own ([configuration.md](configuration.md#site-modes-and-profiles)
+lists the optional services' costs). Size the server for the sum of them.
+Let's Encrypt limits how many certificates one account obtains per hour;
+many new sites first visited at once can reach it, and Caddy retries later.

@@ -15,9 +15,12 @@ import {
     ENV_EXAMPLE_FILE,
     ENV_FILE,
     GHOST_ENV_FILE,
+    hasProfile,
     hostOf,
+    INFRA_PROFILE,
     layoutOf,
     MODE_PROFILE_NAMES,
+    SHARED_CADDY_PROFILE,
     OPTIONAL_PROFILES,
     profileConflict,
     siteMode,
@@ -33,14 +36,12 @@ export interface Finding {
 
 /** Keys required in `.env` that nothing else would catch, by mode. */
 export const REQUIRED_KEYS = {
-    common: [
-        'COMPOSE_PROFILES',
-        'COMPOSE_PROJECT_NAME',
-        'SITE_MODE',
-        'PROJECT_DIR',
-        'GHOST_VERSION',
-    ],
+    common: ['COMPOSE_PROFILES', 'COMPOSE_PROJECT_NAME', 'SITE_MODE', 'PROJECT_DIR'],
+    /** A site's; the shared Caddy's directory has neither. */
+    site: ['GHOST_VERSION'],
     production: ['URL'],
+    /** Behind the shared Caddy: its own Caddy's name on the shared Caddy's network. */
+    shared: ['INGRESS_HOST'],
 } as const;
 
 /** Modes that hold credentials and are still private. */
@@ -97,6 +98,13 @@ export async function validateEnv(io: Io, dir: string): Promise<Finding[]> {
             ),
         ];
     }
+    if (layoutOf(profiles) === INFRA_PROFILE) {
+        return [
+            ...validateInfra(file, values),
+            ...interpolated(file, text),
+            ...privacy(file, path),
+        ];
+    }
     const mode = siteMode(profiles);
     if (mode === null) {
         findings.push(
@@ -131,9 +139,12 @@ export async function validateEnv(io: Io, dir: string): Promise<Finding[]> {
         );
     }
 
+    const behindSharedCaddy = hasProfile(profiles, SHARED_CADDY_PROFILE);
     const required = [
         ...REQUIRED_KEYS.common,
+        ...REQUIRED_KEYS.site,
         ...(mode === 'production' ? REQUIRED_KEYS.production : []),
+        ...(behindSharedCaddy ? REQUIRED_KEYS.shared : []),
     ];
     for (const key of required) {
         if (values[key] === undefined) {
@@ -157,6 +168,10 @@ export async function validateEnv(io: Io, dir: string): Promise<Finding[]> {
                 );
             }
         }
+    }
+
+    if (behindSharedCaddy) {
+        findings.push(...ingressNames(file, values));
     }
 
     // The extra databases are created once, on first initialisation. A custom
@@ -216,6 +231,61 @@ export async function validateEnv(io: Io, dir: string): Promise<Finding[]> {
     findings.push(...interpolated(file, text), ...privacy(file, path));
     return findings;
 }
+
+/**
+ * The shared Caddy's directory: Caddy alone, so `infra` and nothing else.
+ */
+function validateInfra(file: string, values: Record<string, string>): Finding[] {
+    const findings: Finding[] = [];
+    const profiles = splitProfiles(values.COMPOSE_PROFILES ?? '');
+    if (profiles.length !== 1) {
+        findings.push(
+            error(
+                file,
+                `COMPOSE_PROFILES=${values.COMPOSE_PROFILES} selects the shared Caddy (${INFRA_PROFILE}), which runs Caddy alone: remove ${profiles.filter((profile) => profile !== INFRA_PROFILE).join(', ')}`,
+            ),
+        );
+    }
+    if (values.SITE_MODE && values.SITE_MODE !== INFRA_PROFILE) {
+        findings.push(
+            error(
+                file,
+                `SITE_MODE=${values.SITE_MODE} does not match COMPOSE_PROFILES (${INFRA_PROFILE})`,
+            ),
+        );
+    }
+    for (const key of REQUIRED_KEYS.common) {
+        if (values[key] === undefined) {
+            findings.push(error(file, `${key} is required for the shared Caddy`));
+        } else if (values[key] === '') {
+            findings.push(error(file, `${key} is empty`));
+        }
+    }
+    return findings;
+}
+
+/**
+ * Behind the shared Caddy, a site is reached by the names its own Caddy has
+ * on the shared Caddy's network, which compose.yml takes from these: they
+ * must be the hosts of URL and ADMIN_URL, or the site is not served.
+ */
+const ingressNames = (file: string, values: Record<string, string>): Finding[] =>
+    (
+        [
+            ['INGRESS_HOST', 'URL'],
+            ['INGRESS_ADMIN_HOST', 'ADMIN_URL'],
+        ] as const
+    ).flatMap(([key, url]) => {
+        const host = hostOf(values[url] ?? '');
+        return (values[key] ?? '') === host || (values[key] === undefined && host === '')
+            ? []
+            : [
+                  error(
+                      file,
+                      `${key} must be ${host || 'unset'}, the host of ${url}, for the shared Caddy to reach this site: got ${values[key] || 'nothing'}`,
+                  ),
+              ];
+    });
 
 /**
  * `ghost.env` holds Ghost application settings only. Two mistakes matter, and

@@ -9,7 +9,22 @@ import type { Io } from './io.ts';
 import { NetworkUnavailable, type SiteNetwork } from './network.ts';
 import { CliError } from './errors.ts';
 import { failed, heading, printChecks, type Check } from './report.ts';
-import { hasProfile, NO_CADDY_PROFILE, readSettings, siteFacts, type SiteFacts } from './site.ts';
+import {
+    describeHolder,
+    findSharedCaddy,
+    healthOf,
+    heldByAnother,
+    INGRESS_NETWORK,
+} from './shared.ts';
+import {
+    hasProfile,
+    caddyServiceOf,
+    NO_CADDY_PROFILE,
+    SHARED_CADDY_PROFILE,
+    readSettings,
+    siteFacts,
+    type SiteFacts,
+} from './site.ts';
 
 const describeState = (state: ServiceState | undefined): string =>
     state ? [state.State, state.Health].filter(Boolean).join(', ') : 'no container';
@@ -98,6 +113,7 @@ async function https(
     name: string,
     expected: string,
     adminElsewhere: string | null,
+    onDemand: boolean,
 ): Promise<Check> {
     const address = network.address('caddy');
     const pending = (reason: string): Check => ({
@@ -123,6 +139,20 @@ async function https(
         // certificate to offer for the name.
         if (failure instanceof ServiceUnreachable && failure.stage === 'tls') {
             return pending(`Caddy has no certificate for ${name} yet (the TLS handshake fails)`);
+        }
+        // The shared Caddy obtains a certificate during the first handshake
+        // for a name, which waits for it: longer than this asks for, when
+        // the CA is slow or the name's DNS is not here yet. A timeout
+        // anywhere else is something not answering.
+        if (
+            onDemand &&
+            failure instanceof ServiceUnreachable &&
+            failure.stage === 'timeout' &&
+            failure.reached === 'tls'
+        ) {
+            return pending(
+                `the shared Caddy is still obtaining a certificate for ${name} (the TLS handshake did not finish in time)`,
+            );
         }
         return error(
             label,
@@ -192,7 +222,8 @@ export async function verifyIngress(
     site: SiteFacts,
     known?: readonly ServiceState[] | null,
 ): Promise<Check[]> {
-    const production = site.layout === 'production';
+    // Served by a Caddy: its own, or the shared one.
+    const production = site.layout === 'production' || site.layout === SHARED_CADDY_PROFILE;
     const withMailpit = hasProfile(site.settings.get('COMPOSE_PROFILES') ?? '', 'mailpit');
     // `check` has the service states already.
     const services = known ?? (await composePs(io, site.dir));
@@ -200,14 +231,28 @@ export async function verifyIngress(
     const checks: Check[] = [
         healthy('ghost', state('ghost'), 'its Admin API answers inside the container'),
     ];
+    // Behind the shared Caddy, the site's own Caddy serves it, and the shared
+    // one, in another project, is what the site is asked through.
+    const shared =
+        site.layout === SHARED_CADDY_PROFILE ? await sharedCaddyOf(io, site, checks) : null;
+    const caddy = shared === null ? state('caddy') : shared.state;
     if (production) {
         checks.push(
             healthy(
                 'caddy',
-                state('caddy'),
+                state(caddyServiceOf(site.layout) ?? 'caddy'),
                 'its admin API answers, with its configuration loaded',
             ),
         );
+        if (shared !== null && caddy !== undefined) {
+            checks.push(
+                healthy(
+                    'shared caddy',
+                    caddy,
+                    'its admin API answers, with its configuration loaded',
+                ),
+            );
+        }
         // The domain, and the admin domain when it has one of its own.
         const adminElsewhere =
             site.adminDomain !== '' && site.adminDomain !== site.domain ? site.adminDomain : null;
@@ -230,15 +275,27 @@ export async function verifyIngress(
         } else {
             try {
                 checks.push(
-                    ...(await io.siteNetwork(services ?? [], ['caddy'], async (network) => {
-                        const answers: Check[] = [];
-                        for (const [label, name, elsewhere] of names) {
-                            answers.push(
-                                await https(io, network, label, name, expected, elsewhere),
-                            );
-                        }
-                        return answers;
-                    })),
+                    ...(await io.siteNetwork(
+                        caddy === undefined ? [] : [caddy],
+                        ['caddy'],
+                        async (network) => {
+                            const answers: Check[] = [];
+                            for (const [label, name, elsewhere] of names) {
+                                answers.push(
+                                    await https(
+                                        io,
+                                        network,
+                                        label,
+                                        name,
+                                        expected,
+                                        elsewhere,
+                                        shared !== null,
+                                    ),
+                                );
+                            }
+                            return answers;
+                        },
+                    )),
                 );
             } catch (failure) {
                 if (!(failure instanceof NetworkUnavailable)) {
@@ -271,11 +328,75 @@ export async function verifyIngress(
         label: 'published ports',
         detail:
             `Docker publishes Ghost on ${publishedPorts(services, 'ghost')}` +
-            (production ? ` and Caddy on ${publishedPorts(services, 'caddy')}` : '') +
+            (production
+                ? ` and ${shared === null ? 'Caddy' : 'the shared Caddy'} on ${publishedPorts(shared === null ? services : [shared.state].filter((each) => each !== undefined), 'caddy')}`
+                : '') +
             (withMailpit ? `, and Mailpit's inbox on ${publishedPorts(services, 'mailpit')}` : '') +
             '; a container cannot reach the host, so open the URL to see them from there',
     });
     return checks;
+}
+
+/**
+ * The shared Caddy a site is behind: its container as `ps` would report it.
+ * A server with no shared Caddy is reported in `checks`.
+ */
+async function sharedCaddyOf(
+    io: Io,
+    site: SiteFacts,
+    checks: Check[],
+): Promise<{ state: ServiceState | undefined } | null> {
+    const shared = await findSharedCaddy(io);
+    if (shared === null) {
+        checks.push(
+            error(
+                'shared caddy',
+                `this site is behind the shared Caddy (${SHARED_CADDY_PROFILE} in COMPOSE_PROFILES), and this server has none: its network ${INGRESS_NETWORK} does not exist`,
+            ),
+        );
+        return { state: undefined };
+    }
+    // Checked again now that this site's Caddy has joined: a site installed
+    // while this one was down may hold the same names.
+    const holder = await heldByAnother(
+        io,
+        shared.network,
+        site.settings.get('COMPOSE_PROJECT_NAME') ?? '',
+        [site.domain, site.adminDomain].filter(Boolean),
+    );
+    if (holder !== null) {
+        checks.push(
+            error(
+                'ingress',
+                `${describeHolder(holder)}: requests for a shared domain reach either site. Take one of the two down`,
+            ),
+        );
+    }
+    const { container } = shared;
+    if (container === null) {
+        checks.push(
+            error(
+                'shared caddy',
+                `it has no container: start it in ${shared.dir || 'its directory'}`,
+            ),
+        );
+        return { state: undefined };
+    }
+    return {
+        state: {
+            ID: container.id,
+            Service: 'caddy',
+            State: container.state,
+            Health: healthOf(container.status),
+            ExitCode: 0,
+            Publishers: container.publishedPorts.map((port) => ({
+                URL: '',
+                TargetPort: 0,
+                PublishedPort: port,
+                Protocol: 'tcp',
+            })),
+        },
+    };
 }
 
 /** A site just started, verified and reported; a failure is a CliError. */

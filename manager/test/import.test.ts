@@ -473,10 +473,11 @@ describe('importing a local site', () => {
             result.stdout,
             /none to load: Ghost Admin imports data\/ghost\/data\/content\.json and data\/ghost\/data\/members\.csv/,
         );
-        // Ghost creates its own database; nothing is started or asked for one.
+        // Ghost creates its own database; nothing is started or asked for
+        // one, so there is nothing to stop either.
         assert.deepEqual(
             ran().filter((call) => !call.startsWith('config ')),
-            ['down --remove-orphans'],
+            [],
         );
         assert.deepEqual(h.network.queries, []);
         assert.equal(setting('COMPOSE_PROFILES'), 'local');

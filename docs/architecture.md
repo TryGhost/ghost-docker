@@ -93,7 +93,9 @@ The strict schema in [`src/meta.ts`](../manager/src/meta.ts) defines
 `.ghost-docker.json`. It records installation provenance, resolved Ghost identity
 and managed-file checksums. It is private, gitignored, atomically written and
 machine-owned. Missing metadata is distinct from invalid metadata; commands
-requiring it refuse either with an actionable diagnostic.
+requiring it refuse either with an actionable diagnostic. The shared Caddy's
+directory has metadata of its own `mode`, `infra`, with no site URL and no
+Ghost; `requireMetadata` refuses it, so only `self-update` and `info` read it.
 
 `source` distinguishes files installed from the image from files used in a
 checkout. `stack.image` is the manager pin. `payload` stores the checksum of each
@@ -122,6 +124,29 @@ jobs, which local sites cannot select. A self-update removes them from local
 sites installed before, keeping any file in them that was edited. Caddy routes are rendered once from
 `templates/site.caddy`, then belong to the operator. [caddy.md](caddy.md) owns
 route edits and reload instructions.
+
+`src/shared.ts` is the shared Caddy: one Caddy project per daemon (`install
+--infra`, with its own stack files in the payload's `infra/` and metadata of
+the `infra` mode with no Ghost, recording them and the launcher), on a network the
+manager creates and labels with its directory, so no Compose project's `down`
+removes it. It names no site: it obtains certificates on demand and passes
+each request to `<host>.ghost.internal` on that network. A production install
+finds it by the network and selects the `shared-caddy` profile, which runs
+the site's own Caddy as `caddy-internal`: no published port, plain HTTP, and
+the site's domains as its aliases on the shared network. The site's routes
+and Caddy files stay in its own directory, so the file inventory, backup,
+restore and `self-update` treat them as a single site's, and nothing is ever
+written in the shared Caddy's directory for a site. Before any write, an
+install or a restore refuses a domain another site's Caddy has on the
+network, and a shared Caddy that is missing, stopped or not healthy
+(`refuseNotServing`). Verification asks about the domain again once the
+site's Caddy has joined (`heldByAnother` in `src/shared.ts`), so a site
+brought back up after another took its domain is reported. Only a site's own
+domain and admin domain are asked about, not names an override adds, and
+nothing guards two installs started at once for one domain: both are
+documented limits (docs/caddy.md). The shared Caddy obtains a certificate
+during a name's first handshake, so a probe that times out in the handshake
+is a pending certificate there, and an error anywhere else.
 
 `src/bundle/manifest.ts` defines the migration bundle schema and depends only on
 zod so the exporter can share it. Import policy stays outside that schema.
