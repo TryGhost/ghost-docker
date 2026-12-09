@@ -13,7 +13,8 @@
 # other, and the shared Caddy's container and files, as they were: updating the
 # first site's Ghost, backing it up and restoring it over itself, and taking
 # the second site down and restoring it from its backup. Restarting and
-# recreating the shared Caddy brings both sites back.
+# recreating the shared Caddy brings both sites back. The shared Caddy's own
+# directory answers self-update; moving it between releases is unit-tested.
 #
 # It pulls images, starts containers and binds ports 80 and 443 (it fails
 # when something else holds them, or is skipped with GD_E2E_ALLOW_SKIP=1). It
@@ -141,12 +142,15 @@ expect_status 1
 expect_output "already has the shared Caddy in $CADDY"
 [[ $(jq -r '.mode + " " + (.ghost | tostring)' "$CADDY/.ghost-docker.json") == 'infra null' ]] ||
     fail "the shared Caddy's metadata is not infra's" "$(cat "$CADDY/.ghost-docker.json")"
-for command in backup self-update; do
-    run gd "$CADDY" "$command"
-    expect_status 1
-    expect_output 'holds the shared Caddy, not a site'
-done
-ok "$CADDY, on ghost-ingress; site commands refuse it, a second is refused"
+# Moving between releases is self-update.sh's; here, that it is the shared Caddy's command too.
+run gd "$CADDY" self-update --check
+expect_status 0
+expect_output '^The shared Caddy runs '
+expect_output '^It is up to date'
+run gd "$CADDY" backup
+expect_status 1
+expect_output 'holds the shared Caddy, not a site'
+ok "$CADDY, on ghost-ingress; self-update knows it, site commands refuse it, a second is refused"
 
 step "Two sites behind it, on different Ghost versions, each with its own MySQL"
 new_site alpha

@@ -60,8 +60,8 @@ export const metadataSchema = z.strictObject({
 });
 
 /**
- * The shared Caddy's directory (shared.ts): the stack files and launcher,
- * and no site or Ghost.
+ * The shared Caddy's directory (shared.ts): the stack files and launcher
+ * `self-update` keeps current, and no site or Ghost.
  */
 export const infraMetadataSchema = z.strictObject({
     ...common,

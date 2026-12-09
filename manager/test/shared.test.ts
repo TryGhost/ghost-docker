@@ -4,7 +4,8 @@
 // Caddy does with a site behind it is test/integration/shared.test.ts, and
 // several sites on one server tests/e2e/shared-caddy.sh.
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, test } from 'node:test';
 import { ServiceUnreachable } from '../src/clients.ts';
@@ -164,13 +165,202 @@ describe('install --infra', () => {
         assert.equal(shared.exists, false);
         assert.deepEqual(files(), []);
     });
+});
 
-    test('site commands refuse its directory', async () => {
+describe('self-update of the shared Caddy', () => {
+    const FIRST = `sha256:${'2'.repeat(64)}`;
+    const SECOND = `sha256:${'3'.repeat(64)}`;
+    /** A file of the shared Caddy's own stack that the next release changes. */
+    const FILE = join('caddy', 'custom', 'README.md');
+    let manager: string;
+    let up: () => ReturnType<typeof ok>;
+    const release = (version: string) =>
+        writeFileSync(h.env.GD_VERSION_FILE!, JSON.stringify({ version, commit: 'c'.repeat(40) }));
+    const metadata = () => JSON.parse(readFileSync(join(h.dir, '.ghost-docker.json'), 'utf8'));
+
+    beforeEach(async () => {
+        shared.exists = false;
+        h.daemon.containers = [];
+        h.env.GD_VERSION_FILE = `${h.env.GD_STACK_DIR!}-version.json`;
+        manager = FIRST;
+        const images = imageApi({ manager: () => manager });
+        const caddy = sharedApi(shared, () => h.daemon.containers ?? []);
+        h.daemon.api = (request) => images(request) ?? caddy(request);
+        up = () => ok('');
         ps = () =>
             JSON.stringify({ ID: 'c', Service: 'caddy', State: 'running', Health: 'healthy' });
+        h.daemon.composeRun = (args) => {
+            compose.push(args);
+            switch (args[0]) {
+                case 'config':
+                    return ok(JSON.stringify({ services: { caddy: {} } }));
+                case 'ps':
+                    return ok(ps());
+                case 'up':
+                    return up();
+                default:
+                    return ok('');
+            }
+        };
+        release('v0.1.0-beta.1');
+        h.env.GD_CHANNEL = 'beta';
         const installed = await h.run('install', '--infra');
         assert.equal(installed.code, 0, installed.stderr);
-        for (const command of ['backup', 'update', 'self-update', 'check']) {
+        compose.length = 0;
+        // The next release: a new image, with a changed snippet.
+        release('v0.1.0-beta.2');
+        manager = SECOND;
+        writeFileSync(join(infraStackDir(h.env), FILE), '# changed in beta.2\n');
+    });
+
+    test('moves its files and launcher to the release, and recreates Caddy, with no backup', async () => {
+        const result = await h.run('self-update');
+        assert.equal(result.code, 0, result.stderr);
+        assert.equal(readFileSync(join(h.dir, FILE), 'utf8'), '# changed in beta.2\n');
+        assert.match(
+            readFileSync(join(h.dir, 'ghost-docker'), 'utf8'),
+            new RegExp(`GD_PINNED_IMAGE="${SECOND}"`),
+        );
+        const after = metadata();
+        assert.equal(after.mode, 'infra');
+        assert.deepEqual(after.stack.previous, { version: 'v0.1.0-beta.1', image: FIRST });
+        assert.equal(after.stack.version, 'v0.1.0-beta.2');
+        assert.deepEqual(
+            compose.map((args) => args[0]),
+            ['pull', 'config', 'up', 'exec', 'ps'],
+        );
+        assert.deepEqual(
+            compose.find((args) => args[0] === 'exec'),
+            ['exec', '-T', 'caddy', 'caddy', 'reload', '--config', '/etc/caddy/Caddyfile'],
+        );
+        assert.ok(!existsSync(join(h.dir, 'backups')));
+        assert.ok(!existsSync(join(h.dir, '.ghost-docker-update')));
+        assert.ok(!existsSync(join(h.dir, '.ghost-docker.lock')));
+        assert.match(
+            result.stdout,
+            /Updated the shared Caddy from v0\.1\.0-beta\.1 to v0\.1\.0-beta\.2/,
+        );
+    });
+
+    test('--check says what it would change, and changes nothing', async () => {
+        const before = readFileSync(join(h.dir, FILE), 'utf8');
+        const result = await h.run('self-update', '--check');
+        assert.equal(result.code, 0, result.stderr);
+        assert.match(result.stdout, /An update is available\. Caddy restarts with it\./);
+        assert.match(result.stdout, /caddy\/custom\/README\.md: replaced/);
+        assert.equal(readFileSync(join(h.dir, FILE), 'utf8'), before);
+        assert.deepEqual(compose, []);
+    });
+
+    test("an edited file is kept, with the release's beside it", async () => {
+        writeFileSync(join(h.dir, FILE), '# mine\n');
+        const result = await h.run('self-update');
+        assert.equal(result.code, 0, result.stderr);
+        assert.equal(readFileSync(join(h.dir, FILE), 'utf8'), '# mine\n');
+        assert.equal(readFileSync(join(h.dir, `${FILE}.new`), 'utf8'), '# changed in beta.2\n');
+    });
+
+    test('a Caddy that does not become healthy is put back on the files it ran', async () => {
+        const before = readFileSync(join(h.dir, FILE), 'utf8');
+        let ups = 0;
+        up = () => (ups++ === 0 ? failed(1, 'container caddy is unhealthy') : ok(''));
+        const result = await h.run('self-update');
+        assert.equal(result.code, 1);
+        assert.match(result.stderr, /is back on v0\.1\.0-beta\.1, and running/);
+        assert.equal(readFileSync(join(h.dir, FILE), 'utf8'), before);
+        assert.match(
+            readFileSync(join(h.dir, 'ghost-docker'), 'utf8'),
+            new RegExp(`GD_PINNED_IMAGE="${FIRST}"`),
+        );
+        assert.equal(metadata().stack.version, 'v0.1.0-beta.1');
+        assert.equal(compose.filter((args) => args[0] === 'up').length, 2);
+        assert.ok(!existsSync(join(h.dir, '.ghost-docker-update')));
+        assert.ok(!existsSync(join(h.dir, '.ghost-docker.lock')));
+    });
+
+    test('a configuration Caddy will not reload is put back, and the old one loaded again', async () => {
+        const before = readFileSync(join(h.dir, FILE), 'utf8');
+        let reloads = 0;
+        h.daemon.composeRun = (args) => {
+            compose.push(args);
+            if (args[0] === 'exec') {
+                return reloads++ === 0 ? failed(1, 'adapting config: unknown directive') : ok('');
+            }
+            if (args[0] === 'config') {
+                return ok(JSON.stringify({ services: { caddy: {} } }));
+            }
+            return args[0] === 'ps' ? ok(ps()) : ok('');
+        };
+        const result = await h.run('self-update');
+        assert.equal(result.code, 1);
+        assert.match(result.stderr, /did not load its configuration[\s\S]*unknown directive/);
+        assert.match(result.stderr, /is back on v0\.1\.0-beta\.1, and running/);
+        assert.equal(readFileSync(join(h.dir, FILE), 'utf8'), before);
+        assert.equal(reloads, 2);
+    });
+
+    test('images it cannot pull refuse the update before any file is written', async () => {
+        const before = readFileSync(join(h.dir, FILE), 'utf8');
+        h.daemon.composeRun = (args) => {
+            compose.push(args);
+            return args[0] === 'pull' ? failed(1, 'manifest unknown') : ok('');
+        };
+        const result = await h.run('self-update');
+        assert.equal(result.code, 1);
+        assert.match(result.stderr, /could not be pulled[\s\S]*Nothing has been changed/);
+        assert.equal(readFileSync(join(h.dir, FILE), 'utf8'), before);
+        assert.deepEqual(
+            compose.map((args) => args[0]),
+            ['pull'],
+        );
+        assert.equal(metadata().stack.version, 'v0.1.0-beta.1');
+    });
+
+    test('a release that does not validate is put back, with Caddy never restarted', async () => {
+        const before = readFileSync(join(h.dir, FILE), 'utf8');
+        h.daemon.composeRun = (args) => {
+            compose.push(args);
+            return args[0] === 'config' ? failed(1, 'services.caddy: invalid') : ok('');
+        };
+        const result = await h.run('self-update');
+        assert.equal(result.code, 1);
+        assert.match(result.stderr, /back on v0\.1\.0-beta\.1, which it never stopped running/);
+        assert.equal(readFileSync(join(h.dir, FILE), 'utf8'), before);
+        assert.deepEqual(
+            compose.map((args) => args[0]),
+            ['pull', 'config'],
+        );
+        assert.ok(!existsSync(join(h.dir, '.ghost-docker-update')));
+    });
+
+    test('a Caddy that will not start again either is left for the operator, with the files kept', async () => {
+        up = () => failed(1, 'Bind for 0.0.0.0:443 failed');
+        const result = await h.run('self-update');
+        assert.equal(result.code, 1);
+        assert.match(result.stderr, /Caddy did not start on them[\s\S]*may be unreachable/);
+        assert.ok(existsSync(join(h.dir, '.ghost-docker-update', 'files')));
+    });
+
+    test('files it cannot put back are left for the operator, with Caddy not started on them', async () => {
+        up = () => {
+            // A kept file Node cannot copy back.
+            const kept = join(h.dir, '.ghost-docker-update', 'files', 'compose.yml');
+            rmSync(kept);
+            execFileSync('mkfifo', [kept]);
+            return failed(1, 'container caddy is unhealthy');
+        };
+        const result = await h.run('self-update');
+        assert.equal(result.code, 1);
+        assert.match(
+            result.stderr,
+            /files could not be put back[\s\S]*\.ghost-docker-update\/files/,
+        );
+        assert.equal(compose.filter((args) => args[0] === 'up').length, 1);
+        assert.ok(existsSync(join(h.dir, '.ghost-docker-update')));
+    });
+
+    test('site commands still refuse it', async () => {
+        for (const command of ['backup', 'update', 'check']) {
             const result = await h.run(command);
             assert.equal(result.code, 1, command);
             assert.match(result.stderr, /holds the shared Caddy, not a site/, command);
