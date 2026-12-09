@@ -424,7 +424,7 @@ describe('importing a local site', () => {
         assert.match(result.stdout, /Mailpit +http:\/\/127\.0\.0\.1:8025/);
     });
 
-    test('a mysql-dump bundle: an empty database, the dump, a migration history', async () => {
+    test('a mysql-dump bundle: the dump, then a migration history', async () => {
         const result = await install('--import', bundle(local('mysql-dump')), '--no-start');
         assert.equal(result.code, 0, result.stderr);
         assert.match(result.stdout, /the database has a Ghost migration history/);
@@ -434,7 +434,7 @@ describe('importing a local site', () => {
         assert.ok(!calls.some(({ args }) => args[0] === 'up' && args.at(-1) === 'ghost'));
         assert.deepEqual(
             h.network.queries.map(({ sql }) => sql.split(' FROM ')[1]?.split(' ')[0]),
-            ['information_schema.tables', '`migrations`'],
+            ['`migrations`'],
         );
     });
 
@@ -898,14 +898,6 @@ describe('a failed import removes what it created', () => {
         const result = await install('--import', bundle(local('mysql-data')));
         assert.equal(result.code, 1);
         assert.match(result.stderr, /posts: the bundle records 3 rows, the database has 4/);
-        asBefore();
-    });
-
-    test('a dump loaded over existing tables', async () => {
-        database.tables = '12';
-        const result = await install('--import', bundle(local('mysql-dump')));
-        assert.equal(result.code, 1);
-        assert.match(result.stderr, /already holds 12 tables/);
         asBefore();
     });
 

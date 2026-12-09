@@ -466,8 +466,8 @@ runs with, and what the daemon runs, not what `.env` alone says:
 
 In order:
 
-1. **Refusals.** The backup is read whole: its manifest, every file against
-   its checksum, the archive listed. A manifest that does not match its schema
+1. **Refusals.** The backup is read whole: its manifest, and every file
+   against its checksum. A manifest that does not match its schema
    is refused, naming its fields: it is damaged, or was made by a development
    release before the first stable one, whose formats are not read. A clone
    at another commit than the backup records, another site's directory, a directory

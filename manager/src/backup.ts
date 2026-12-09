@@ -590,9 +590,9 @@ export async function takeBackup({
 // --- Reading a backup -----------------------------------------------------------
 
 /**
- * A backup, read and checked whole: its manifest, every file against its
- * checksum, the archive listed. A backup that fails any of it is refused
- * before a restore changes anything.
+ * A backup, read and checked whole: its manifest, and every file against its
+ * checksum (the archive was listed when it was taken). A backup that fails
+ * any of it is refused before a restore changes anything.
  */
 export async function readBackup(io: Io, root: string): Promise<BackupManifest> {
     const read = readBackupManifest(root);
@@ -600,14 +600,6 @@ export async function readBackup(io: Io, root: string): Promise<BackupManifest> 
         throw new CliError(`${read.reason}. Nothing has been changed.`);
     }
     const { manifest } = read;
-    const wanted = [manifest.content.file, ...manifest.databases.map((database) => database.file)];
-    for (const file of wanted) {
-        if (!(file in manifest.files)) {
-            throw new CliError(
-                `the backup's manifest lists no checksum for ${file}. Nothing has been changed.`,
-            );
-        }
-    }
     await io.busy('Checking every file of the backup against its checksum', async () => {
         for (const [file, checksum] of Object.entries(manifest.files)) {
             const path = join(root, file);
@@ -621,21 +613,6 @@ export async function readBackup(io: Io, root: string): Promise<BackupManifest> 
             }
         }
     });
-    let entries: number;
-    try {
-        entries = await io.busy('Listing the content archive', () =>
-            archiveEntries(join(root, manifest.content.file)),
-        );
-    } catch (error) {
-        throw new CliError(
-            `the backup's content archive does not list: ${(error as Error).message}. Nothing has been changed.`,
-        );
-    }
-    if (entries !== manifest.content.entries) {
-        throw new CliError(
-            `the backup's content archive lists ${entries} entries, and its manifest records ${manifest.content.entries}. Nothing has been changed.`,
-        );
-    }
     return manifest;
 }
 

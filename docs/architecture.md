@@ -101,7 +101,7 @@ Ghost; `requireMetadata` refuses it, so only `self-update` and `info` read it.
 checkout. `stack.image` is the manager pin. `payload` stores the checksum of each
 managed file; it is empty for a checkout. A self-update replaces untouched files,
 keeps edited ones beside the release's `<file>.new`, and records the new release's
-checksums. The launcher must be re-pinned even if edited; its edited copy is kept.
+checksums. The launcher is always replaced, edited or not, because it holds the pin.
 `updatedAt` and `stack.previous` describe the last successful update.
 
 Metadata describes the installation, not a second live configuration. Backup

@@ -13,14 +13,6 @@ export const DATABASE_FILE = 'database.sql';
 /** The content root, also at the root. */
 export const CONTENT_ROOT = 'content/';
 
-const REEXPORT = 'export the site again with Ghost-CLI 1.34.0 or later';
-
-/** A field from an unreleased draft of the format, which a v1 manifest never has. */
-const draftField = (instead: string) =>
-    z
-        .never({ error: `is a draft field that bundle v1 does not have (${instead}); ${REEXPORT}` })
-        .optional();
-
 /** A relative path that stays inside the bundle. */
 const bundlePath = z
     .string({ error: 'must be a path inside the bundle' })
@@ -47,7 +39,6 @@ const rowCount = z
 
 const mysqlDatabase = {
     path: z.literal(DATABASE_FILE, { error: `must be "${DATABASE_FILE}"` }),
-    kind: draftField('the kind is the top-level kind'),
 };
 
 const common = {
@@ -83,9 +74,6 @@ const common = {
         z.string({ error: 'is not a string; bundle v1 config values are raw strings' }),
         { error: 'must be an object of raw string values' },
     ),
-    ghostVersion: draftField('ghost.version'),
-    sourceEnvironment: draftField('sourceInstallType'),
-    configValues: draftField('config'),
 };
 
 const databaseObject = 'must be an object naming the database file';
@@ -121,7 +109,6 @@ export const portableManifest = z.looseObject({
         {
             path: bundlePath,
             members: bundlePath,
-            kind: draftField('the kind is the top-level kind'),
         },
         { error: databaseObject },
     ),
