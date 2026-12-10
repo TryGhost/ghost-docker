@@ -83,7 +83,7 @@ services:
       - ghost_network
 
   traffic-analytics:
-    image: ghost/traffic-analytics:1.0.601@sha256:4ceafb95455e8d88154162d7a20e8898c68764dc65d299a40c3be68678ec7ce0
+    image: ghost/traffic-analytics:1.0.602@sha256:86ecc4c8d1a8c87e402292802cfb7073c2e99e56da9d3f33d2b0b7452cd255a0
     restart: always
     expose:
       - "3000"
