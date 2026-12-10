@@ -34,11 +34,12 @@ offered_ghost() { status_json | jq -r '.oneClick[]? | select(.component == "ghos
 # supervisor answers "ready" before its first discovery finishes (and while it
 # rediscovers after a job), and that discovery pulls the target image, so an
 # offer can trail readiness. Prints the version; fails when none appears.
+# The limit is wall-clock time: each read starts a container of its own.
 await_offered_ghost() {
-    local to='' tick
-    for ((tick = 0; tick < $1; tick += 2)); do
+    local to='' deadline=$((SECONDS + $1))
+    while :; do
         to=$(offered_ghost || true)
-        [[ -n $to ]] && break
+        [[ -n $to || $SECONDS -ge $deadline ]] && break
         sleep 2
     done
     [[ -n $to ]] || return 1
