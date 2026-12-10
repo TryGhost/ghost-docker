@@ -101,8 +101,7 @@ ok "Ghost $from_version, $from_ref"
 
 step "The supervisor offers the latest build one-click"
 wait_for ready 300 availability
-to=$(offered_ghost)
-[[ -n $to ]] || fail "no one-click nightly update is offered" "$(status_json)"
+to=$(await_offered_ghost 300) || fail "no one-click nightly update is offered" "$(status_json)"
 ok "Ghost $to"
 
 step "A request made by hand moves the site to it"

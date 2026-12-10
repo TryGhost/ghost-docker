@@ -30,6 +30,20 @@ availability() { status_json | jq -r '.availability'; }
 job_json() { api GET "/v1/jobs/$1"; }
 job_state() { job_json "$1" | jq -r '.state'; }
 offered_ghost() { status_json | jq -r '.oneClick[]? | select(.component == "ghost") | .toVersion'; }
+# The Ghost offered one-click, waiting up to `$1` seconds for one. The
+# supervisor answers "ready" before its first discovery finishes (and while it
+# rediscovers after a job), and that discovery pulls the target image, so an
+# offer can trail readiness. Prints the version; fails when none appears.
+await_offered_ghost() {
+    local to='' tick
+    for ((tick = 0; tick < $1; tick += 2)); do
+        to=$(offered_ghost || true)
+        [[ -n $to ]] && break
+        sleep 2
+    done
+    [[ -n $to ]] || return 1
+    printf '%s\n' "$to"
+}
 new_key() { head -c 32 /dev/urandom | shasum -a 256 | cut -d' ' -f1; }
 # POST /v1/requests for Ghost `$1`, with key `$2` (a new one when omitted).
 request_update() {
