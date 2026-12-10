@@ -103,8 +103,8 @@ PROJECT=$(setting "$S" COMPOSE_PROJECT_NAME)
 # On, whatever the Ghost: one without the upgrade adapter type ignores it.
 grep -q '^adapters__upgrade__active=' "$S/ghost.env" || fail "install did not turn on HttpUpgradeAdapter"
 wait_for ready 300 availability
-to=$(status_json | jq -r '.oneClick[] | select(.component == "ghost") | .toVersion')
-[[ -n $to && $to != "$FROM" ]] || fail "no one-click Ghost update is offered" "$(status_json)"
+to=$(await_offered_ghost 300) || fail "no one-click Ghost update is offered" "$(status_json)"
+[[ $to != "$FROM" ]] || fail "the update offered is the Ghost the site runs" "$(status_json)"
 [[ $(status_json | jq -r '.backupRequired') == true ]] || fail "the status does not promise a backup"
 ok "ready, offering Ghost $to one-click"
 
@@ -154,8 +154,8 @@ ok "checked, and ready again"
 
 step "A request made by hand runs to done"
 version_now=$(status_json | jq -r '.currentVersion')
-to=$(status_json | jq -r '.oneClick[] | select(.component == "ghost") | .toVersion')
-[[ -n $to ]] || fail "no update offered after recovery (Ghost $version_now)" "$(status_json)"
+to=$(await_offered_ghost 120) ||
+    fail "no update offered after recovery (Ghost $version_now)" "$(status_json)"
 key=$(new_key)
 request "$to" "$key"
 answered 202
