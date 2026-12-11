@@ -31,8 +31,47 @@ admin domain the host of `ADMIN_URL`. A production `URL` must be `https://`.
 Caddy serves the addresses in `caddy/sites/site.caddy`; `check` asks it for
 each host, so a change to one that is not made to the other is reported.
 
-Both files hold credentials and should be mode `0600`. The helpers write them
-atomically with a restrictive umask and preserve the mode of an existing file.
+Both files hold credentials, so no one but their owner (and, at `0640`, the
+owner's group) may read them. The manager writes them atomically, mode `0600`,
+and keeps an existing file's mode only while it is private (`0600`, `0640` or
+`0400`): any write by `install`, `config set`, `update`, `self-update` or
+`restore` makes a file others can read `0600`, and `self-update` and `restore`
+do so even when they write nothing to it. `config validate` warns about one
+that is not private.
+
+### Database passwords reach containers as files
+
+`DATABASE_PASSWORD` and `DATABASE_ROOT_PASSWORD` stay in `.env`, and Compose
+passes them to Ghost and MySQL as
+[secrets](https://docs.docker.com/compose/how-tos/use-secrets/): files in
+`/run/secrets`, not environment variables, so `docker inspect`, `docker
+compose config` and other processes in those containers do not show them.
+
+| Service | Reads | As |
+| --- | --- | --- |
+| `ghost` | `database_password` | `database__connection__password_FILE`, Ghost's own `_FILE` support (Ghost 6.58.0 and later; this layout runs 6.61.0 or later) |
+| `db` | both | `MYSQL_PASSWORD_FILE` and `MYSQL_ROOT_PASSWORD_FILE`; the health check, `mysql-init` and the manager's dumps and loads read the files too |
+
+ActivityPub and its migration job read no password files yet, so they still
+receive `DATABASE_PASSWORD` in their environment (`MYSQL_PASSWORD` and
+`MYSQL_DB`); never the root password.
+
+Each file exists only inside its container, mode `0444`, so the service can
+read it whichever user its entrypoint drops to: Compose gives the file to the
+user an image declares, ignoring a `uid` set for it, and `ghost/nightly`
+declares root. Ghost never receives the root password.
+
+Compose writes a secret's file when it creates the container, so **a changed
+password takes effect only when the container is recreated**
+(`docker compose up -d --force-recreate`), and changing it in `.env` does not
+change MySQL's user, which keeps the password it was initialised with. Both
+must be set: `config validate` reports an empty or missing one, which Compose
+itself cannot require of a secret.
+
+`ghost.env` can use the same mechanism for Ghost's other settings: any nested
+key with `_FILE` appended reads its value from a file, which an override mounts
+(`mail__options__auth__pass_FILE=/run/secrets/smtp_password`). Setting a key
+the container already reads from a file is an error.
 
 ## Value encoding
 

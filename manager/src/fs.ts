@@ -6,6 +6,7 @@
 // half of one and a failure never leaves one truncated.
 import { randomBytes } from 'node:crypto';
 import {
+    chmodSync,
     closeSync,
     cpSync,
     fchmodSync,
@@ -24,12 +25,22 @@ import { basename, dirname, join } from 'node:path';
 /** Credentials can be in any file the manager writes until it says otherwise. */
 export const PRIVATE = 0o600;
 
+/** Modes that hold credentials and are still private: no one but the owner and its group reads. */
+export const PRIVATE_MODES = new Set([0o600, 0o400, 0o640]);
+
+/** The mode a file holding credentials keeps: its own when private, otherwise PRIVATE. */
+const privateMode = (path: string): number => {
+    const mode = modeOf(path);
+    return mode !== undefined && PRIVATE_MODES.has(mode) ? mode : PRIVATE;
+};
+
 /**
- * Replace `path` with `content`. The mode is `mode` when given, otherwise the
- * existing file's, otherwise private.
+ * Replace `path` with `content`. The mode is `mode` when given; otherwise the
+ * file holds settings, which may be credentials, and keeps its mode only when
+ * that is private, as PRIVATE_MODES says, and is made 0600 when it is not.
  */
 export function atomicWrite(path: string, content: string | Buffer, mode?: number): void {
-    const target = mode ?? (existsSync(path) ? statSync(path).mode & 0o7777 : PRIVATE);
+    const target = mode ?? privateMode(path);
     const temporary = join(
         dirname(path),
         `.${basename(path)}.${randomBytes(6).toString('hex')}.tmp`,
@@ -82,6 +93,22 @@ export function filesUnder(root: string, prefix = ''): string[] {
         }
     }
     return files;
+}
+
+/**
+ * Makes each of `paths` that exists and others can read 0600, as atomicWrite
+ * would; returns the ones it changed. Settings files hold credentials: `.env`
+ * the database passwords, `ghost.env` mail and integration secrets.
+ */
+export function makePrivate(paths: readonly string[]): string[] {
+    return paths.filter((path) => {
+        const mode = modeOf(path);
+        if (mode === undefined || PRIVATE_MODES.has(mode)) {
+            return false;
+        }
+        chmodSync(path, PRIVATE);
+        return true;
+    });
 }
 
 /** Permission bits of a file, or undefined when it does not exist. */

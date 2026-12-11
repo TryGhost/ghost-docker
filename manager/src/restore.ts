@@ -18,7 +18,7 @@ import {
 } from './docker/client.ts';
 import * as env from './env.ts';
 import { CliError, describeError, UsageError } from './errors.ts';
-import { atomicWrite, readIfExists } from './fs.ts';
+import { atomicWrite, makePrivate, readIfExists } from './fs.ts';
 import type { Io } from './io.ts';
 import { acquireLock } from './lock.ts';
 import { readMetadata, siteFiles, writeMetadata } from './meta.ts';
@@ -40,6 +40,7 @@ import {
     COMPOSE_OVERRIDE_FILE,
     DATA_DIRS,
     ENV_FILE,
+    GHOST_ENV_FILE,
     hasProfile,
     INFRA_PROFILE,
     MAILPIT_DATA_DIR,
@@ -649,6 +650,8 @@ function writeSiteFiles(
     if (restored !== text) {
         atomicWrite(envPath, restored);
     }
+    // Copied with the backup's modes, which an older backup may have had looser.
+    makePrivate([envPath, join(dir, GHOST_ENV_FILE)]);
     const metadata = readMetadata(dir);
     const pin = restoredPin(manifest);
     // A backup is always of a site, never of the shared Caddy.

@@ -11,7 +11,8 @@ import { requireValid } from '../config.ts';
 import type { Context } from '../context.ts';
 import { CliError, describeError, EXIT, UsageError } from '../errors.ts';
 import { refuseForeignProject } from '../project.ts';
-import { atomicWrite } from '../fs.ts';
+import { atomicWrite, makePrivate } from '../fs.ts';
+import { acquireLock } from '../lock.ts';
 import type { Io } from '../io.ts';
 import { isReleasedMainLayout, migrateReleasedMain } from '../legacy.ts';
 import {
@@ -41,6 +42,7 @@ import * as env from '../env.ts';
 import {
     COMPOSE_FILE,
     ENV_FILE,
+    GHOST_ENV_FILE,
     INFRA_PROFILE,
     isInfra,
     META_FILE,
@@ -318,6 +320,13 @@ export const selfUpdateCommand = defineCommand({
             return report(update, decided);
         }
         if (decided === 'current') {
+            // Under the lock: an update's snapshot would put a readable mode back.
+            const lock = acquireLock(dir, 'self-update');
+            try {
+                makeSettingsPrivate(io, dir);
+            } finally {
+                lock.release();
+            }
             io.stdout(`This site already runs ${describeStack(to)}. Nothing to update.\n`);
             return EXIT.ok;
         }
@@ -520,6 +529,16 @@ async function updateInfra(
 
 const RELOAD = 'caddy reload --config /etc/caddy/Caddyfile';
 
+/**
+ * `.env` and `ghost.env` made 0600 when others can read them, even when there
+ * is nothing to update: they hold the database passwords and Ghost's secrets.
+ */
+function makeSettingsPrivate(io: Io, dir: string): void {
+    for (const file of makePrivate([join(dir, ENV_FILE), join(dir, GHOST_ENV_FILE)])) {
+        ok(io, relative(dir, file), 'made 0600: it holds credentials');
+    }
+}
+
 /** `up --wait` (Caddy healthy by its own check), then its configuration reloaded. */
 async function caddyUp(io: Io, dir: string, spinner: string): Promise<void> {
     await upAndWait(io, dir, spinner);
@@ -625,6 +644,7 @@ async function apply(update: Update, backup: boolean): Promise<number> {
                 atomicWrite(envPath, env.set(settings, 'MANAGER_IMAGE_REF', to.image!));
                 ok(io, ENV_FILE, `MANAGER_IMAGE_REF=${to.image!}, for the upgrade supervisor`);
             }
+            makeSettingsPrivate(io, dir);
 
             await requireValid(io, dir, 'this release');
         },

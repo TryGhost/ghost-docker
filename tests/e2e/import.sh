@@ -411,7 +411,7 @@ expect_imported "$site" "$MYSQL_SLUG" "MySQL source"
 # Views belong to the site's own database user, not the source's root.
 # shellcheck disable=SC2016  # expanded by the container's shell
 definers=$(compose_in "$site" exec -T db sh -c \
-    'MYSQL_PWD="$MYSQL_PASSWORD" mysql -N -u"$MYSQL_USER" "$MYSQL_DATABASE" -e "SELECT DISTINCT definer FROM information_schema.views WHERE table_schema = DATABASE()"')
+    'MYSQL_PWD="$(cat /run/secrets/database_password)" mysql -N -u"$MYSQL_USER" "$MYSQL_DATABASE" -e "SELECT DISTINCT definer FROM information_schema.views WHERE table_schema = DATABASE()"')
 [[ -n $definers ]] || fail "the imported database has no views to check"
 if grep -qv '^ghost@' <<<"$definers"; then
     fail "a view is defined by an account other than the site's" "$definers"

@@ -125,6 +125,16 @@ password=$(setting "$A" DATABASE_PASSWORD)
     fail "the generated passwords are weak or shared"
 ok "generated credentials"
 
+# The passwords reach the containers as secret files, never in their configuration.
+for service in ghost db; do
+    inspected=$(docker inspect "$(compose_in "$A" ps -q "$service")") ||
+        fail "the $service container could not be inspected"
+    if grep -qF -e "$password" -e "$(setting "$A" DATABASE_ROOT_PASSWORD)" <<<"$inspected"; then
+        fail "the $service container's configuration holds a database password"
+    fi
+done
+ok "no container's configuration holds a database password"
+
 run env -u GD_IMAGE "$A/ghost-docker" --dir "$A" check
 expect_status 0
 expect_output 'This site looks healthy'

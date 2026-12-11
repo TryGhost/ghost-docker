@@ -31,7 +31,12 @@ import { runOnce } from './docker/client.ts';
 import { CliError } from './errors.ts';
 import { WriterPause } from './writers.ts';
 import { atomicWrite, copyPresent, filesUnder, PRIVATE } from './fs.ts';
-import { DATABASE_MS, tableCount, withSiteDatabase } from './import/database.ts';
+import {
+    DATABASE_MS,
+    DATABASE_PASSWORD_FROM,
+    tableCount,
+    withSiteDatabase,
+} from './import/database.ts';
 import type { Io } from './io.ts';
 import { isoSeconds, siteFiles, type Metadata } from './meta.ts';
 import { git } from './process.ts';
@@ -64,7 +69,7 @@ const COMPLETED = '-- Dump completed';
  * does not use.
  */
 const DUMP =
-    'MYSQL_PWD="$MYSQL_PASSWORD" exec mysqldump --default-character-set=utf8mb4 -h 127.0.0.1 -u"$MYSQL_USER" ' +
+    `MYSQL_PWD="${DATABASE_PASSWORD_FROM}" exec mysqldump --default-character-set=utf8mb4 -h 127.0.0.1 -u"$MYSQL_USER" ` +
     '--single-transaction --no-tablespaces --set-gtid-purged=OFF --hex-blob --triggers --skip-routines --skip-events "$DB"';
 
 /**

@@ -97,6 +97,9 @@ describe('.env', () => {
         assert.match((await validate()).errors, /URL is required for mode production/);
         makeSite(h, { ...LOCAL, GHOST_VERSION: '' });
         assert.match((await validate()).errors, /GHOST_VERSION is empty/);
+        // compose.yml passes it as a secret, which Compose cannot require.
+        makeSite(h, { ...LOCAL, DATABASE_ROOT_PASSWORD: '' });
+        assert.match((await validate()).errors, /DATABASE_ROOT_PASSWORD is empty/);
     });
 
     test('a production URL is https, and its host is the domain', async () => {
@@ -156,13 +159,7 @@ describe('ghost.env', () => {
         assert.equal((await validate()).code, 0);
     });
 
-    for (const key of [
-        'url',
-        'server__port',
-        'database__connection__password',
-        'paths__contentPath',
-        'NODE_ENV',
-    ]) {
+    for (const key of ['url', 'server__port', 'paths__contentPath', 'NODE_ENV']) {
         test(`the container-owned key ${key} is rejected, without either value`, async () => {
             makeSite(h, LOCAL, { [key]: 'mine' });
             const result = await validate();
@@ -178,6 +175,17 @@ describe('ghost.env', () => {
             assert.doesNotMatch(result.errors, /mine/);
         });
     }
+
+    test('a key the container reads from a file is rejected, in any case of its suffix', async () => {
+        makeSite(h, LOCAL, { database__connection__password: 'mine' });
+        const result = await validate();
+        assert.equal(result.code, 1);
+        assert.match(
+            result.errors,
+            /database__connection__password is set by the container, from a file \(database__connection__password_FILE\)/,
+        );
+        assert.doesNotMatch(result.errors, /mine/);
+    });
 
     for (const key of [
         'COMPOSE_PROJECT_NAME',
@@ -256,10 +264,13 @@ describe('get, set and unset', () => {
         assert.equal((await h.run('config', 'get', 'GHOST_PORT')).stdout, '2368\n');
     });
 
-    test('an existing file keeps its mode; a new one is private', async () => {
+    test('an existing file keeps a private mode; one others can read is made private', async () => {
         chmodSync(join(h.dir, 'ghost.env'), 0o640);
         await h.run('config', 'set', 'ghost.env', 'a', 'b');
         assert.equal(statSync(join(h.dir, 'ghost.env')).mode & 0o777, 0o640);
+        chmodSync(join(h.dir, '.env'), 0o644);
+        await h.run('config', 'set', '.env', 'GHOST_PORT', '2369');
+        assert.equal(statSync(join(h.dir, '.env')).mode & 0o777, 0o600);
     });
 
     test('a value starting with a dash goes after --', async () => {
