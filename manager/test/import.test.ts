@@ -176,6 +176,7 @@ describe('the configuration carried over', () => {
                 mail__options__auth__pass: 'p$ss"word',
                 url: 'http://localhost:2368',
                 database__connection__password: 'secret',
+                adapters__cache__Redis__host: '127.0.0.1',
                 DATABASE_PASSWORD: 'secret',
                 'not-a-name': 'x',
             }),
@@ -188,7 +189,13 @@ describe('the configuration carried over', () => {
         ]);
         assert.deepEqual(
             carried.skipped.map(({ key }) => key),
-            ['url', 'database__connection__password', 'DATABASE_PASSWORD', 'not-a-name'],
+            [
+                'url',
+                'database__connection__password',
+                'adapters__cache__Redis__host',
+                'DATABASE_PASSWORD',
+                'not-a-name',
+            ],
         );
     });
 });
@@ -422,6 +429,44 @@ describe('importing a local site', () => {
         assert.equal(keys.length, new Set(keys).size);
         assert.ok(existsSync(join(h.dir, 'data', 'mailpit')));
         assert.match(result.stdout, /Mailpit +http:\/\/127\.0\.0\.1:8025/);
+    });
+
+    test("with Redis, Ghost's cache is the site's own, never the source's", async () => {
+        const manifest = local('mysql-data');
+        manifest.config = {
+            ...manifest.config,
+            adapters__cache__Redis__host: '127.0.0.1',
+            adapters__cache__Redis__password: 'source',
+            adapters__cache__imageSizes__adapter: 'Redis',
+            hostSettings__postsPublicCache__enabled: 'false',
+        };
+        const result = await install('--import', bundle(manifest), '--with', 'redis', '--no-start');
+        assert.equal(result.code, 0, result.stderr);
+        assert.equal(setting('COMPOSE_PROFILES'), 'local,redis');
+        assert.equal(
+            ghostSetting('adapters__cache__Redis__host'),
+            `redis-${setting('COMPOSE_PROJECT_NAME')}`,
+        );
+        assert.equal(ghostSetting('adapters__cache__Redis__password'), undefined);
+        assert.equal(
+            ghostSetting('adapters__cache__Redis__password_FILE'),
+            '/run/secrets/redis_password',
+        );
+        // A host setting of the source's own is carried rather than overridden.
+        assert.equal(ghostSetting('hostSettings__postsPublicCache__enabled'), 'false');
+        assert.match(
+            result.stdout,
+            /note +not carried +adapters__cache__Redis__host: the source's cache adapter/,
+        );
+        // Each written once: the site's Redis never follows the source's settings.
+        const text = readFileSync(join(h.dir, 'ghost.env'), 'utf8');
+        for (const key of [
+            'adapters__cache__Redis__host',
+            'adapters__cache__imageSizes__adapter',
+            'hostSettings__postsPublicCache__enabled',
+        ]) {
+            assert.equal(text.match(new RegExp(`^${key}=`, 'gm'))?.length, 1, key);
+        }
     });
 
     test('a mysql-dump bundle: an empty database, the dump, a migration history', async () => {
@@ -707,7 +752,7 @@ describe('refusals that change nothing', () => {
         await refusedWith(
             ['--import', path, '--with', 'mailpit,activitypub'],
             2,
-            /--with activitypub cannot be combined with --import; only mailpit can/,
+            /--with activitypub cannot be combined with --import; only mailpit and redis can/,
         );
         await refusedWith(['--import', ''], 2, /--import needs the path/);
         await refusedWith(

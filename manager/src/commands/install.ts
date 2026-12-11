@@ -95,7 +95,7 @@ const PRODUCTION_PORTS = { http: 80, https: 443 } as const;
 /** Compose waits this long for health checks; pulls and builds come before it. */
 
 /** The services `--with` can name. */
-const OPTIONAL_SERVICES = ['activitypub', 'mailpit', 'supervisor'];
+const OPTIONAL_SERVICES = ['activitypub', 'mailpit', 'redis', 'supervisor'];
 
 /** `--with a,b`: each service once. Whether it suits the site's mode is plan's to say. */
 const services = z.string().transform((list, ctx) => {
@@ -209,7 +209,7 @@ const options = z
         with: services
             .default([])
             .describe(
-                'Optional per-site services: activitypub for a production site, mailpit for a local one, and supervisor (Ghost updates from Admin; docs/upgrade-supervisor.md) for either.',
+                "Optional per-site services: activitypub for a production site, mailpit for a local one, and for either redis (Ghost's cache; docs/configuration.md#redis) and supervisor (Ghost updates from Admin; docs/upgrade-supervisor.md).",
             ),
         import: z
             .string()
@@ -413,6 +413,8 @@ interface Site extends Target {
     readonly port: number;
     /** Where Mailpit's inbox is published, with --with mailpit. */
     readonly mailpitPort: number | null;
+    /** Redis's, with --with redis, in .env; Redis and Ghost read it as a secret file. */
+    readonly redisPassword: string | null;
     readonly ghost: ResolvedGhost;
     /** The manager image the launcher is pinned to; none in a checkout. */
     readonly pin: string | null;
@@ -573,6 +575,7 @@ async function prepare(
         intent,
         port,
         mailpitPort,
+        redisPassword: intent.services.includes('redis') ? secret() : null,
         ghost,
         pin,
         project,
@@ -736,6 +739,9 @@ function writeEnv(site: Site, created: Created) {
             ['MANAGER_IMAGE_REF', site.pin ?? 'ghost-docker:checkout'],
             ['DOCKER_SOCKET', io.env.GD_HOST_SOCKET || '/var/run/docker.sock'],
         );
+    }
+    if (site.redisPassword !== null) {
+        settings.push(['REDIS_PASSWORD', site.redisPassword]);
     }
     const path = join(dir, ENV_FILE);
     created.file(path);
@@ -1136,6 +1142,9 @@ function printSummary(site: Site, importing: Importing | null) {
             ...(site.mailpitPort === null
                 ? []
                 : [`  Mailpit      http://127.0.0.1:${site.mailpitPort}, the mail Ghost sends`]),
+            ...(site.redisPassword === null
+                ? []
+                : ["  Redis        Ghost's cache, private to this site"]),
             ...(importing === null ? [] : [`  Imported     ${importing.description}`]),
             ...(intent.services.includes('supervisor')
                 ? [
@@ -1155,7 +1164,8 @@ function printSummary(site: Site, importing: Importing | null) {
  * placeholder: a site shipping with smtp.example.com fails to send mail in a
  * way that looks like a Ghost bug. With Mailpit, mail goes to it; the
  * operator owns these lines afterwards. A key in `carried`, the source
- * site's own settings that follow, is left to them.
+ * site's own settings that follow, is left to them. With Redis, Ghost's
+ * cache is the site's Redis.
  */
 export function ghostEnvTemplate(
     project: string,
@@ -1187,6 +1197,11 @@ export function ghostEnvTemplate(
         ...(services.includes('supervisor')
             ? UPGRADE_ADAPTER.map(([key, value]) => env.serialize(key, value))
             : []),
+        ...(!services.includes('redis')
+            ? []
+            : redisCache(project)
+                  .filter(([key]) => !carried.has(key))
+                  .map(([key, value]) => env.serialize(key, value))),
         '',
     ].join('\n');
 }
@@ -1203,4 +1218,34 @@ export const mailpitMail = (project: string): [string, string][] => [
     ['mail__options__host', `mailpit-${project}`],
     ['mail__options__port', '1025'],
     ['mail__options__secure', 'false'],
+];
+
+/**
+ * The caches Ghost keeps in the site's Redis. Each awaits its reads; the
+ * settings cache does not, so it stays in Ghost's memory. The public posts
+ * and tags caches are off unless their host setting turns them on, and
+ * Ghost empties them whenever the site's content changes.
+ */
+export const REDIS_CACHES = ['imageSizes', 'gscan', 'postsPublic', 'tagsPublic'] as const;
+
+/** Ghost's settings for the site's own Redis, by its unique alias (docs/configuration.md#redis). */
+export const redisCache = (project: string): [string, string][] => [
+    ['adapters__cache__Redis__host', `redis-${project}`],
+    ['adapters__cache__Redis__port', '6379'],
+    // From the secret compose.yml mounts, never Ghost's environment.
+    ['adapters__cache__Redis__password_FILE', '/run/secrets/redis_password'],
+    // One connection for every cache, rather than one each.
+    ['adapters__cache__Redis__reuseConnection', 'true'],
+    // While Redis is down, a cache read is a miss rather than a wait: commands
+    // fail at once instead of queueing for the reconnect, and a slow read
+    // gives up. Without these, every page waits until Redis is back.
+    ['adapters__cache__Redis__storeConfig__enableOfflineQueue', 'false'],
+    ['adapters__cache__Redis__getTimeoutMilliseconds', '500'],
+    // Its own prefix each: the caches' keys could otherwise collide.
+    ...REDIS_CACHES.flatMap((cache): [string, string][] => [
+        [`adapters__cache__${cache}__adapter`, 'Redis'],
+        [`adapters__cache__${cache}__keyPrefix`, `${cache}:`],
+    ]),
+    ['hostSettings__postsPublicCache__enabled', 'true'],
+    ['hostSettings__tagsPublicCache__enabled', 'true'],
 ];

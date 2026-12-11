@@ -9,9 +9,10 @@
 # Ghost application settings live in `ghost.env` (see `ghost.env.example`).
 # `.env` is NEVER passed into the Ghost container: it holds infrastructure
 # credentials (MySQL root) that Ghost must not receive. Ghost and MySQL read
-# the database passwords in it as files in /run/secrets (`secrets` at the
-# end), not from their environment; ActivityPub, which reads no files yet,
-# still receives the application password in its environment.
+# the database passwords in it, and Ghost and Redis the Redis password, as
+# files in /run/secrets (`secrets` at the end), not from their environment;
+# ActivityPub, which reads no files yet, still receives the application
+# password in its environment.
 #
 # Site modes are selected through COMPOSE_PROFILES and are additive:
 #   local       ghost + db, Ghost published on 127.0.0.1:${GHOST_PORT}
@@ -21,7 +22,8 @@
 #   shared-caddy  ghost + db + caddy-internal, a production site behind the
 #               server's shared Caddy (infra/compose.yml), which holds 80 and 443
 # Optional, per-site profiles: analytics, activitypub, and for local sites
-# mailpit, and `supervisor`, which runs Ghost updates asked for in Ghost Admin
+# mailpit, `redis`, Ghost's cache (docs/configuration.md#redis), and
+# `supervisor`, which runs Ghost updates asked for in Ghost Admin
 # (docs/upgrade-supervisor.md).
 
 x-logging: &default-logging
@@ -86,6 +88,13 @@ services:
     secrets:
       - source: database_password
         mode: 0444
+      # With the redis profile, Redis's password, which ghost.env names
+      # (adapters__cache__Redis__password_FILE). A site without one gets the
+      # `redis` stand-in, which nothing reads: Compose refuses a secret whose
+      # variable is unset, and Ghost runs on every site.
+      - source: redis${REDIS_PASSWORD:+_password}
+        target: redis_password
+        mode: 0444
     # A real readiness probe: Ghost has booted and is serving its Admin API.
     # A running container or a redirect is not readiness.
     healthcheck:
@@ -114,6 +123,10 @@ services:
         condition: service_started
         required: false
       mailpit:
+        condition: service_healthy
+        required: false
+      # Ghost's caches connect to Redis as it boots.
+      redis:
         condition: service_healthy
         required: false
     networks:
@@ -348,6 +361,53 @@ services:
         aliases:
           - mailpit-${COMPOSE_PROJECT_NAME:-ghost}
 
+  # Ghost's cache (docs/configuration.md#redis): the image sizes, theme checks
+  # and public posts and tags Ghost would otherwise keep in its own memory.
+  # Rebuildable, so nothing is persisted and backups leave it out. The label
+  # names Ghost's image, so a Ghost update, rollback or restore recreates this
+  # container, empty: entries never outlive the Ghost that wrote them. Ghost
+  # finds it through ghost.env, which `install --with redis` writes.
+  redis:
+    image: redis:8.12.2-alpine@sha256:1393c3a0ca1888254b6129002eec13320610ba7ca96932c8681d2ecf0cfd4740
+    restart: ${RESTART_POLICY:-unless-stopped}
+    profiles: [redis]
+    labels:
+      <<: *site-labels
+      org.ghost.docker.lifecycle: long-running
+      org.ghost.docker.cache-for: ${GHOST_IMAGE_REF:-${GHOST_IMAGE:-ghost}:${GHOST_VERSION:-6-next-alpine}}
+    logging: *default-logging
+    user: redis
+    expose:
+      - "6379"
+    # Read by Redis itself, as the image's redis user; readable by it, as
+    # Ghost's are, whichever user Compose gives the file to.
+    secrets:
+      - source: redis_password
+        mode: 0444
+    # The password goes from its file into a configuration file, never the
+    # environment or the command line, where the host's process list would
+    # show it.
+    command:
+      - sh
+      - -c
+      - >-
+        umask 077 && printf 'requirepass "%s"\n' "$$(cat /run/secrets/redis_password)" > /tmp/redis.conf &&
+        exec redis-server /tmp/redis.conf --save '' --appendonly no
+        --maxmemory ${REDIS_MAXMEMORY:-64mb} --maxmemory-policy allkeys-lru
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - REDISCLI_AUTH="$$(cat /run/secrets/redis_password)" redis-cli ping | grep -q PONG
+      interval: 30s
+      timeout: 10s
+      start_period: 30s
+      start_interval: 1s
+      retries: 5
+    networks:
+      ghost_network:
+        aliases:
+          - redis-${COMPOSE_PROJECT_NAME:-ghost}
+
   # Supporting one-shot jobs.
   #
   # These are not long-running services: they keep `restart: "no"` so a completed
@@ -450,6 +510,12 @@ secrets:
     environment: DATABASE_PASSWORD
   database_root_password:
     environment: DATABASE_ROOT_PASSWORD
+  redis_password:
+    environment: REDIS_PASSWORD
+  # Mounted in Ghost in redis_password's place on a site without Redis, and
+  # never read: the site's URL, which every site has and is public.
+  redis:
+    environment: URL
 
 volumes:
   upgrade:

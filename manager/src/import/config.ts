@@ -25,6 +25,9 @@ export function isContainerOwned(key: string, container: ReadonlySet<string>): b
     );
 }
 
+/** Ghost's cache adapters, which name services on the source's host. */
+const SOURCE_CACHE_PREFIX = 'adapters__cache__';
+
 export interface CarriedConfig {
     /** What ghost.env receives, raw; the encoder writes it. */
     readonly settings: [string, string][];
@@ -45,6 +48,11 @@ export function carriedConfig(
             skipped.push({ key, reason: 'not a valid setting name' });
         } else if (isContainerOwned(key, container)) {
             skipped.push({ key, reason: 'set by the container' });
+        } else if (key.startsWith(SOURCE_CACHE_PREFIX)) {
+            // A Redis or other cache service on the source's host, which the
+            // container cannot reach. The cache is rebuilt; --with redis
+            // gives the site one of its own.
+            skipped.push({ key, reason: "the source's cache adapter; the cache is rebuilt" });
         } else if (isOperatorKey(key)) {
             skipped.push({ key, reason: 'an operator setting, not Ghost configuration' });
         } else {

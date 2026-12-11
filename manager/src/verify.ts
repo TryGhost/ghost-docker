@@ -323,6 +323,9 @@ export async function verifyIngress(
         const alias = `mailpit-${site.settings.get('COMPOSE_PROJECT_NAME') || 'ghost'}`;
         checks.push(healthy('mailpit', state('mailpit'), `Ghost sends mail to ${alias}:1025`));
     }
+    if (hasProfile(site.settings.get('COMPOSE_PROFILES') ?? '', 'redis')) {
+        checks.push(healthy('redis', state('redis'), 'it answers with the password in .env'));
+    }
     checks.push({
         status: 'note',
         label: 'published ports',

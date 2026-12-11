@@ -142,6 +142,11 @@ overridden:
 - `process`, `logging__transports`, `logging__path`
 - upgrade-adapter controls
 
+The importer also drops Ghost's cache adapters (`adapters__cache__*`): they
+name a service on the source's host, which the container cannot reach, and the
+cache is rebuilt. With `install --import --with redis`, the importer writes the
+site's own Redis in their place.
+
 With `install --import --with mailpit`, the importer also drops the source's
 mail transport (`mail__transport`, `mail__options__*`) and writes the site's
 Mailpit in its place, so a local copy never sends real mail. `mail__from` is

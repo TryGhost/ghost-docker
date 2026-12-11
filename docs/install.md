@@ -55,8 +55,8 @@ ghost-docker install [--local | --domain example.com [--admin-domain admin.examp
                                 [--email ops@example.com | --no-caddy]]
                      [--name NAME] [--port 2368] [--version 6.61.0] [--with activitypub,mailpit,supervisor]
                      [--channel stable|beta | --release vX.Y.Z] [--no-prompt] [--no-start]
-ghost-docker install --import BUNDLE [--name NAME] [--port 2368] [--with mailpit] [--no-prompt] [--no-start]
-ghost-docker install --import BUNDLE [--domain DOMAIN] [--admin-domain DOMAIN] [--email EMAIL | --no-caddy] [--no-start]
+ghost-docker install --import BUNDLE [--name NAME] [--port 2368] [--with mailpit,redis] [--no-prompt] [--no-start]
+ghost-docker install --import BUNDLE [--domain DOMAIN] [--admin-domain DOMAIN] [--email EMAIL | --no-caddy] [--with redis] [--no-start]
 ghost-docker install --infra [--name NAME] [--email you@example.com] [--channel stable|beta | --release vX.Y.Z] [--no-start]
 ```
 
@@ -95,6 +95,7 @@ Exit statuses: `0` installed, `1` failed, `2` a usage error.
 | --- | --- | --- |
 | `--with activitypub` | Production, with Caddy | Runs the site's own ActivityPub service and database, routed through Caddy. |
 | `--with mailpit` | Local | Sends Ghost's mail (invites, password resets, sign-in links) to a [Mailpit](https://mailpit.axllent.org) inbox at `http://127.0.0.1:MAILPIT_PORT` (`./ghost-docker info` shows it). Newsletters go through Mailgun's API, so Mailpit never sees them. |
+| `--with redis` | Either | Keeps Ghost's cache in the site's own Redis, with no persistence. See [configuration.md](configuration.md#redis). |
 | `--with supervisor` | Either | Lets Ghost Admin run Ghost updates within the site's major version, each with a checked backup first. Needs Ghost 6.72.0 or later; refused under rootless Docker. See [upgrade-supervisor.md](upgrade-supervisor.md). |
 
 ActivityPub and analytics need Caddy's routes, so a local site, or one
@@ -148,7 +149,11 @@ Good to know:
   removes what it created**; the bundle and the source are never modified.
 - **Import bundles you made.** Their database and themes become your site.
 - **Mail settings come with it.** A local site imported with `--with mailpit`
-  sends its mail to Mailpit instead; that is the only `--with` an import takes.
+  sends its mail to Mailpit instead.
+- **Its cache does not.** The source's cache adapter settings name a service on
+  its own host, so they are left out and Ghost caches in memory. With
+  `--with redis`, the site gets a Redis of its own. Those are the only `--with`
+  an import takes.
 - **Staff sign in without a device code.** A local copy turns off Ghost's
   new-device verification in `ghost.env`, unless the source sets it.
 - **The bundle holds secrets.** Remove it once you no longer need it.

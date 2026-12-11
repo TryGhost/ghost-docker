@@ -100,6 +100,13 @@ describe('.env', () => {
         // compose.yml passes it as a secret, which Compose cannot require.
         makeSite(h, { ...LOCAL, DATABASE_ROOT_PASSWORD: '' });
         assert.match((await validate()).errors, /DATABASE_ROOT_PASSWORD is empty/);
+        makeSite(h, { ...LOCAL, COMPOSE_PROFILES: 'local,redis' });
+        assert.match(
+            (await validate()).errors,
+            /REDIS_PASSWORD is required with the redis profile/,
+        );
+        makeSite(h, { ...LOCAL, COMPOSE_PROFILES: 'local,redis', REDIS_PASSWORD: 'x' });
+        assert.equal((await validate()).code, 0);
     });
 
     test('a production URL is https, and its host is the domain', async () => {
