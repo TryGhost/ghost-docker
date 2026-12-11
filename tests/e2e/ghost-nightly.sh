@@ -48,9 +48,11 @@ on_fail() {
     {
         printf -- '--- ghost/nightly images on this host ---\n'
         docker images --digests --format '{{.Tag}} {{.Digest}} {{.ID}} {{.CreatedAt}}' ghost/nightly || true
-        printf 'Docker Hub latest: %s\n' "$(curl --silent --max-time 30 \
-            'https://hub.docker.com/v2/repositories/ghost/nightly/tags/latest' | jq -r '.digest' || true)"
-        local mirror
+        local hub hub_digest mirror
+        hub=$(curl --silent --max-time 30 --write-out '\n%{http_code}' \
+            'https://hub.docker.com/v2/repositories/ghost/nightly/tags/latest' || true)
+        hub_digest=$(jq -r '.digest // empty' <<<"${hub%$'\n'*}" 2>/dev/null || true)
+        printf 'Docker Hub latest: %s\n' "${hub_digest:-no digest, HTTP ${hub##*$'\n'}}"
         for mirror in $(docker info --format '{{range .RegistryConfig.Mirrors}}{{.}} {{end}}' 2>/dev/null); do
             printf '%s latest: %s\n' "$mirror" "$(curl --silent --head --max-time 30 \
                 -H 'Accept: application/vnd.oci.image.index.v1+json, application/vnd.docker.distribution.manifest.list.v2+json' \

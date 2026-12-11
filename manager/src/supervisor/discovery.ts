@@ -67,17 +67,19 @@ async function nightlyUpdates(io: Io, metadata: Metadata): Promise<Found> {
     const latest = await resolveGhost(io, NIGHTLY_LATEST, from.image);
     // What the pull resolved, for an offer that does not appear: a registry
     // mirror can serve an older `latest`, which looks like nothing newer.
-    const found = (verdict: string) =>
-        io.stdout(
-            `${from.image}:${NIGHTLY_LATEST} is ${latest.digest} (Ghost ${latest.version}, built ${latest.created ?? 'at an unknown time'}); ` +
-                `the site runs ${from.digest}: ${verdict}.\n`,
-        );
+    // Logged before ordering, which can fail, then the verdict.
+    const name = `${from.image}:${NIGHTLY_LATEST}`;
+    io.stdout(
+        `${name} is ${latest.digest} (Ghost ${latest.version}, built ${latest.created ?? 'at an unknown time'}); ` +
+            `the site runs ${from.digest}.\n`,
+    );
+    const found = (verdict: string) => io.stdout(`${name} is ${verdict}.\n`);
     if (latest.digest === from.digest) {
-        found('the same build');
+        found("the site's own build");
         return NOTHING;
     }
     if (valid(latest.version) === null) {
-        found('its version is not one to compare');
+        found('not a version to compare');
         return NOTHING;
     }
     const entry = { component: 'ghost', fromVersion: from.version, toVersion: latest.version };
