@@ -214,6 +214,12 @@ Redis.
   (`hostSettings__*Cache__enabled`), and Ghost empties them whenever the
   site's content changes. The settings cache stays in Ghost's memory: Ghost
   reads it synchronously.
+- **A change made while Ghost cannot reach Redis may not show.** Ghost
+  empties the public caches by writing to Redis, and only logs a write that
+  fails. If Redis kept its entries through the interruption, pages and the
+  Content API can serve the old posts and tags until the next content change,
+  or until `docker compose restart redis` empties it. A Redis that was
+  restarted is already empty.
 - **Private to the site.** Redis is only on the site's own network, as
   `redis-<project>`, with no published port, never on the shared Caddy's
   network. It requires `REDIS_PASSWORD` from `.env`, which Redis and Ghost
@@ -250,8 +256,15 @@ Then add to `ghost.env` what `install --with redis` writes:
 `adapters__cache__<cache>__keyPrefix=<cache>:`; and
 `hostSettings__postsPublicCache__enabled=true` and
 `hostSettings__tagsPublicCache__enabled=true`. Run `docker compose up -d`.
-To remove it, delete those `ghost.env` lines first, then the profile and
-`REDIS_PASSWORD`.
+
+To remove it, take Ghost off Redis before stopping Redis:
+
+1. Delete those lines from `ghost.env`, and `REDIS_PASSWORD` from `.env`.
+2. Set `COMPOSE_PROFILES` without `redis`, as in
+   `./ghost-docker config set .env COMPOSE_PROFILES local`.
+3. Run `docker compose up -d`, which recreates Ghost with its in-memory
+   cache. Redis keeps running until the next step.
+4. Run `docker compose rm -sf redis` to stop and remove it.
 
 ### Your own proxy
 

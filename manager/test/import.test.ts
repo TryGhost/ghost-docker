@@ -458,8 +458,15 @@ describe('importing a local site', () => {
             result.stdout,
             /note +not carried +adapters__cache__Redis__host: the source's cache adapter/,
         );
-        const keys = env.keys(readFileSync(join(h.dir, 'ghost.env'), 'utf8'));
-        assert.equal(keys.length, new Set(keys).size);
+        // Each written once: the site's Redis never follows the source's settings.
+        const text = readFileSync(join(h.dir, 'ghost.env'), 'utf8');
+        for (const key of [
+            'adapters__cache__Redis__host',
+            'adapters__cache__imageSizes__adapter',
+            'hostSettings__postsPublicCache__enabled',
+        ]) {
+            assert.equal(text.match(new RegExp(`^${key}=`, 'gm'))?.length, 1, key);
+        }
     });
 
     test('a mysql-dump bundle: an empty database, the dump, a migration history', async () => {
