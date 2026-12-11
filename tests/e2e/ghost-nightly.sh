@@ -39,10 +39,28 @@ teardown() {
     docker run --rm --user 0 --entrypoint rm -v "$WORK:/work" "$MANAGER" -rf /work/site >/dev/null 2>&1
     docker rmi "$MANAGER" >/dev/null 2>&1
 }
-# The supervisor's last words, with a failure.
+# The supervisor's last words, with a failure, and which build of latest the
+# daemon holds against what Docker Hub and the CI mirror name: the supervisor
+# pulls through the daemon, so a mirror serving an older latest offers nothing.
 on_fail() {
     [[ ! -f $S/.env ]] || docker compose --project-directory "$S" -f "$S/compose.yml" \
         logs --no-color --tail 60 supervisor >&2 2>&1 || true
+    {
+        printf -- '--- ghost/nightly images on this host ---\n'
+        docker images --digests --format '{{.Tag}} {{.Digest}} {{.ID}} {{.CreatedAt}}' ghost/nightly || true
+        local hub hub_digest mirror
+        hub=$(curl --silent --max-time 30 --write-out '\n%{http_code}' \
+            'https://hub.docker.com/v2/repositories/ghost/nightly/tags/latest' || true)
+        hub_digest=$(jq -r '.digest // empty' <<<"${hub%$'\n'*}" 2>/dev/null || true)
+        printf 'Docker Hub latest: %s\n' "${hub_digest:-no digest, HTTP ${hub##*$'\n'}}"
+        for mirror in $(docker info --format '{{range .RegistryConfig.Mirrors}}{{.}} {{end}}' 2>/dev/null); do
+            printf '%s latest: %s\n' "$mirror" "$(curl --silent --head --max-time 30 \
+                -H 'Accept: application/vnd.oci.image.index.v1+json, application/vnd.docker.distribution.manifest.list.v2+json' \
+                "${mirror%/}/v2/ghost/nightly/manifests/latest" |
+                tr -d '\r' | awk 'NR == 1 { status = $2 } tolower($1) == "docker-content-digest:" { digest = $2 }
+                    END { print (digest != "" ? digest : status != "" ? "no digest, HTTP " status : "no answer") }' || true)"
+        done
+    } >&2
 }
 
 gd() { "$S/ghost-docker" --dir "$S" "$@"; }
