@@ -89,7 +89,7 @@ const containerOwned = (values: Record<string, string>): Record<string, string> 
     server__port: '2368',
     paths__contentPath: values.GHOST_CONTENT_PATH ?? '/home/ghost/content',
     database__client: 'mysql',
-    database__connection__password: values.DATABASE_PASSWORD ?? '',
+    database__connection__password_FILE: '/run/secrets/database_password',
 });
 
 export const LOCAL: Record<string, string> = {

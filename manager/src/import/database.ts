@@ -15,12 +15,18 @@ import { NetworkUnavailable } from '../network.ts';
 import { readSettings } from '../site.ts';
 
 /**
+ * The site user's password, for a shell in the db container: the secret file
+ * compose.yml gives it, or MYSQL_PASSWORD in a container created before it
+ * did, as one a self-update or a migration from main backs up still is.
+ */
+export const DATABASE_PASSWORD_FROM = '${MYSQL_PASSWORD:-$(cat /run/secrets/database_password)}';
+
+/**
  * The mysql client inside the db container, as the site's database user and
  * against one of the site's databases only. The password reaches the client
- * through the container's own environment, not an argument.
+ * from the container's secret file, not an argument (DATABASE_PASSWORD_FROM).
  */
-const CLIENT =
-    'MYSQL_PWD="$MYSQL_PASSWORD" exec mysql --default-character-set=utf8mb4 -h 127.0.0.1 -u"$MYSQL_USER" "${DB:-$MYSQL_DATABASE}"';
+const CLIENT = `MYSQL_PWD="${DATABASE_PASSWORD_FROM}" exec mysql --default-character-set=utf8mb4 -h 127.0.0.1 -u"$MYSQL_USER" "\${DB:-$MYSQL_DATABASE}"`;
 
 /**
  * Loads SQL from `input` into the site's database, or another its user owns

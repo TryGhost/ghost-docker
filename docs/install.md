@@ -296,7 +296,7 @@ clear Mailgun, Stripe and webhooks in its database:
 
 ```bash
 docker compose up -d db
-docker compose exec db sh -c 'mysql -u"$MYSQL_USER" -p"$MYSQL_PASSWORD" "$MYSQL_DATABASE"' <<'SQL'
+docker compose exec db sh -c 'MYSQL_PWD="$(cat /run/secrets/database_password)" mysql -u"$MYSQL_USER" "$MYSQL_DATABASE"' <<'SQL'
 UPDATE settings SET value = NULL WHERE `key` IN ('mailgun_api_key', 'mailgun_domain', 'stripe_secret_key', 'stripe_publishable_key', 'stripe_connect_secret_key', 'stripe_connect_publishable_key');
 DELETE FROM webhooks;
 SQL

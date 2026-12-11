@@ -7,7 +7,7 @@ import { composeConfig, composeVariables, splitComposeFile, type ConfigResult } 
 import { inspectImage } from './docker/client.ts';
 import * as env from './env.ts';
 import { CliError } from './errors.ts';
-import { modeOf, readIfExists } from './fs.ts';
+import { modeOf, PRIVATE_MODES, readIfExists } from './fs.ts';
 import type { Io } from './io.ts';
 import { ok, type Check } from './report.ts';
 import {
@@ -37,15 +37,16 @@ export interface Finding {
 /** Keys required in `.env` that nothing else would catch, by mode. */
 export const REQUIRED_KEYS = {
     common: ['COMPOSE_PROFILES', 'COMPOSE_PROJECT_NAME', 'SITE_MODE', 'PROJECT_DIR'],
-    /** A site's; the shared Caddy's directory has neither. */
-    site: ['GHOST_VERSION'],
+    /**
+     * A site's; the shared Caddy's directory has none. compose.yml passes the
+     * passwords as secrets, which Compose cannot require: an empty one would
+     * only surface as a service unable to read its file.
+     */
+    site: ['GHOST_VERSION', 'DATABASE_PASSWORD', 'DATABASE_ROOT_PASSWORD'],
     production: ['URL'],
     /** Behind the shared Caddy: its own Caddy's name on the shared Caddy's network. */
     shared: ['INGRESS_HOST'],
 } as const;
-
-/** Modes that hold credentials and are still private. */
-const PRIVATE_MODES = new Set([0o600, 0o400, 0o640]);
 
 const error = (file: string, message: string): Finding => ({ level: 'error', file, message });
 const warning = (file: string, message: string): Finding => ({ level: 'warning', file, message });
@@ -339,6 +340,20 @@ export async function validateGhostEnv(
         // key appears there. A different value means an explicit
         // `environment` entry took precedence. Neither value is shown: the
         // container's own are database passwords and the like.
+        // A key the container reads from a file (`<key>_FILE`, a suffix Ghost
+        // matches in any case): Ghost refuses to start with both.
+        const fromFile = Object.keys(container ?? {}).find(
+            (each) => each.toLowerCase() === `${key.toLowerCase()}_file`,
+        );
+        if (fromFile !== undefined) {
+            findings.push(
+                error(
+                    file,
+                    `${key} is set by the container, from a file (${fromFile}), and Ghost refuses to start with both; remove it`,
+                ),
+            );
+            continue;
+        }
         const effective = container?.[key];
         if (effective !== undefined && effective !== value) {
             findings.push(

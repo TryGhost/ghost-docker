@@ -8,7 +8,10 @@
 # Operator/Compose settings live in `.env` (see `.env.example`).
 # Ghost application settings live in `ghost.env` (see `ghost.env.example`).
 # `.env` is NEVER passed into the Ghost container: it holds infrastructure
-# credentials (MySQL root) that Ghost must not receive.
+# credentials (MySQL root) that Ghost must not receive. Ghost and MySQL read
+# the database passwords in it as files in /run/secrets (`secrets` at the
+# end), not from their environment; ActivityPub, which reads no files yet,
+# still receives the application password in its environment.
 #
 # Site modes are selected through COMPOSE_PROFILES and are additive:
 #   local       ghost + db, Ghost published on 127.0.0.1:${GHOST_PORT}
@@ -62,7 +65,7 @@ services:
       database__connection__host: ${DATABASE_HOST:-db}
       database__connection__port: ${DATABASE_PORT:-3306}
       database__connection__user: ${DATABASE_USER:-ghost}
-      database__connection__password: ${DATABASE_PASSWORD:?DATABASE_PASSWORD is required}
+      database__connection__password_FILE: /run/secrets/database_password
       database__connection__database: ${DATABASE_NAME:-ghost}
       tinybird__tracker__endpoint: ${URL}/.ghost/analytics/api/v1/page_hit
       tinybird__tracker__datasource: analytics_events
@@ -76,6 +79,13 @@ services:
       # read-only: Ghost connects to it and can never replace it. Empty, and
       # unused, unless the supervisor runs.
       - upgrade:/run/ghost-upgrade:ro
+    # Read by Ghost itself, after the image's entrypoint drops to its own
+    # user. Readable by every user in the container, not owned by that one:
+    # Compose gives a secret's file to the image's declared user when it has
+    # one (ghost/nightly declares root), whatever uid and gid say.
+    secrets:
+      - source: database_password
+        mode: 0444
     # A real readiness probe: Ghost has booted and is serving its Admin API.
     # A running container or a redirect is not readiness.
     healthcheck:
@@ -124,21 +134,29 @@ services:
     expose:
       - "3306"
     environment:
-      MYSQL_ROOT_PASSWORD: ${DATABASE_ROOT_PASSWORD:?DATABASE_ROOT_PASSWORD is required}
+      MYSQL_ROOT_PASSWORD_FILE: /run/secrets/database_root_password
       MYSQL_USER: ${DATABASE_USER:-ghost}
-      MYSQL_PASSWORD: ${DATABASE_PASSWORD:?DATABASE_PASSWORD is required}
+      MYSQL_PASSWORD_FILE: /run/secrets/database_password
       MYSQL_DATABASE: ${DATABASE_NAME:-ghost}
       MYSQL_MULTIPLE_DATABASES: ${DATABASE_EXTRA_DATABASES:-activitypub}
     volumes:
       - ${MYSQL_DATA_LOCATION:-./data/mysql}:/var/lib/mysql
       - ./mysql-init:/docker-entrypoint-initdb.d
+    # MySQL's entrypoint reads them as root and again as the image's mysql
+    # user; readable by both, as Ghost's is.
+    secrets:
+      - source: database_password
+        mode: 0444
+      - source: database_root_password
+        mode: 0444
     # Verifies real client connectivity to the application database, not just
     # that a server process answers.
     healthcheck:
       test:
         - CMD-SHELL
         - >-
-          mysql -h 127.0.0.1 -u"$$MYSQL_USER" -p"$$MYSQL_PASSWORD"
+          MYSQL_PWD="$$(cat /run/secrets/database_password)"
+          mysql -h 127.0.0.1 -u"$$MYSQL_USER"
           -e 'SELECT 1' "$$MYSQL_DATABASE" >/dev/null 2>&1
       interval: 30s
       timeout: 10s
@@ -278,6 +296,8 @@ services:
       MYSQL_HOST: ${DATABASE_HOST:-db}
       MYSQL_PORT: ${DATABASE_PORT:-3306}
       MYSQL_USER: ${DATABASE_USER:-ghost}
+      # ActivityPub reads no password file yet, so it receives this one in its
+      # environment, unlike Ghost and MySQL. Never the root password.
       MYSQL_PASSWORD: ${DATABASE_PASSWORD:?DATABASE_PASSWORD is required}
       MYSQL_DATABASE: ${ACTIVITYPUB_DATABASE_NAME:-activitypub}
       LOCAL_STORAGE_PATH: /opt/activitypub/content/images/activitypub
@@ -420,6 +440,16 @@ services:
     networks:
       - ghost_network
     tty: true
+
+# The database passwords, from `.env`, as files in the containers that read
+# them (/run/secrets/<name>), rather than in their environment, where
+# `docker inspect` and every process in the container would see them.
+# `config validate` requires both to be set.
+secrets:
+  database_password:
+    environment: DATABASE_PASSWORD
+  database_root_password:
+    environment: DATABASE_ROOT_PASSWORD
 
 volumes:
   upgrade:

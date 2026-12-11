@@ -11,7 +11,7 @@ import { requireValid } from '../config.ts';
 import type { Context } from '../context.ts';
 import { CliError, describeError, EXIT, UsageError } from '../errors.ts';
 import { refuseForeignProject } from '../project.ts';
-import { atomicWrite } from '../fs.ts';
+import { atomicWrite, makePrivate } from '../fs.ts';
 import type { Io } from '../io.ts';
 import { isReleasedMainLayout, migrateReleasedMain } from '../legacy.ts';
 import {
@@ -41,6 +41,7 @@ import * as env from '../env.ts';
 import {
     COMPOSE_FILE,
     ENV_FILE,
+    GHOST_ENV_FILE,
     INFRA_PROFILE,
     isInfra,
     META_FILE,
@@ -624,6 +625,10 @@ async function apply(update: Update, backup: boolean): Promise<number> {
             if (env.get(settings, 'MANAGER_IMAGE_REF') !== undefined) {
                 atomicWrite(envPath, env.set(settings, 'MANAGER_IMAGE_REF', to.image!));
                 ok(io, ENV_FILE, `MANAGER_IMAGE_REF=${to.image!}, for the upgrade supervisor`);
+            }
+            // They hold the database passwords and Ghost's own secrets.
+            for (const file of makePrivate([envPath, join(dir, GHOST_ENV_FILE)])) {
+                ok(io, relative(dir, file), 'made 0600: it holds credentials');
             }
 
             await requireValid(io, dir, 'this release');
