@@ -303,6 +303,9 @@ const siteFiles = () =>
         .sort();
 const setting = (key: string) => env.get(readFileSync(join(h.dir, '.env'), 'utf8'), key);
 const ghostSetting = (key: string) => env.get(readFileSync(join(h.dir, 'ghost.env'), 'utf8'), key);
+/** How many times ghost.env assigns `key`; env.get and env.keys see only one. */
+const ghostAssignments = (key: string) =>
+    readFileSync(join(h.dir, 'ghost.env'), 'utf8').match(new RegExp(`^${key}=`, 'gm'))?.length ?? 0;
 /** The Compose commands run, by their first two words. */
 const ran = () => calls.map(({ args }) => args.slice(0, 2).join(' '));
 
@@ -397,14 +400,20 @@ describe('importing a local site', () => {
         const result = await install('--import', bundle(manifest), '--no-start');
         assert.equal(result.code, 0, result.stderr);
         assert.equal(ghostSetting('security__staffDeviceVerification'), 'true');
-        const keys = env.keys(readFileSync(join(h.dir, 'ghost.env'), 'utf8'));
-        assert.equal(keys.length, new Set(keys).size);
+        assert.equal(ghostAssignments('security__staffDeviceVerification'), 1);
     });
 
     test('with Mailpit, the source mail transport is replaced and its sender kept', async () => {
+        const manifest = local('mysql-data');
+        manifest.config = {
+            ...manifest.config,
+            mail__transport: 'SMTP',
+            mail__options__host: 'smtp.example.com',
+            mail__options__port: '465',
+        };
         const result = await install(
             '--import',
-            bundle(local('mysql-data')),
+            bundle(manifest),
             '--with',
             'mailpit',
             '--no-start',
@@ -425,8 +434,9 @@ describe('importing a local site', () => {
             /note +not carried +mail__options__auth__pass: replaced by Mailpit/,
         );
         // Each key once: the source's never follows Mailpit's.
-        const keys = env.keys(readFileSync(join(h.dir, 'ghost.env'), 'utf8'));
-        assert.equal(keys.length, new Set(keys).size);
+        for (const key of ['mail__transport', 'mail__options__host', 'mail__options__port']) {
+            assert.equal(ghostAssignments(key), 1, key);
+        }
         assert.ok(existsSync(join(h.dir, 'data', 'mailpit')));
         assert.match(result.stdout, /Mailpit +http:\/\/127\.0\.0\.1:8025/);
     });
@@ -459,13 +469,12 @@ describe('importing a local site', () => {
             /note +not carried +adapters__cache__Redis__host: the source's cache adapter/,
         );
         // Each written once: the site's Redis never follows the source's settings.
-        const text = readFileSync(join(h.dir, 'ghost.env'), 'utf8');
         for (const key of [
             'adapters__cache__Redis__host',
             'adapters__cache__imageSizes__adapter',
             'hostSettings__postsPublicCache__enabled',
         ]) {
-            assert.equal(text.match(new RegExp(`^${key}=`, 'gm'))?.length, 1, key);
+            assert.equal(ghostAssignments(key), 1, key);
         }
     });
 
