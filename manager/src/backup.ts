@@ -202,6 +202,9 @@ function notIncluded(site: SiteFacts): string[] {
     if (hasProfile(profiles, 'mailpit')) {
         lines.push("Mailpit's inbox (data/mailpit)");
     }
+    if (hasProfile(profiles, 'redis')) {
+        lines.push("Redis's cache, which Ghost fills again as it serves the site");
+    }
     return lines;
 }
 

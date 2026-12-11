@@ -58,7 +58,7 @@ describe('refusals that change nothing', () => {
             [['--domain', 'https://example.com'], /--domain must be a hostname, not a URL/],
             [['--domain', 'example.com', '--email', 'nobody'], /--email must be an email address/],
             [['--domain', 'example.com', '--admin-domain', 'example.com'], /must differ/],
-            [['--local', '--with', 'redis'], /unknown optional service: redis/],
+            [['--local', '--with', 'memcached'], /unknown optional service: memcached/],
             [['--domain', 'example.com', '--with', 'mailpit'], /mailpit is for local sites only/],
             [['--local', '--with', 'activitypub'], /activitypub is for production sites only/],
             [['--local', '--no-caddy'], /--no-caddy applies to production sites/],
@@ -449,6 +449,30 @@ describe('a local site with Mailpit, not started', () => {
         assert.match(result.stdout, /Mailpit +http:\/\/127\.0\.0\.1:8025/);
         const metadata = JSON.parse(readFileSync(join(h.dir, '.ghost-docker.json'), 'utf8'));
         assert.deepEqual(metadata.profiles, ['local', 'mailpit']);
+    });
+});
+
+describe('a local site with Redis, not started', () => {
+    test("ghost.env points Ghost's awaited caches at it, with its password as a file; never settings", async () => {
+        const result = await install('--local', '--with', 'redis', '--no-start');
+        assert.equal(result.code, 0, result.stderr);
+        const site = env.toRecord(readFileSync(join(h.dir, '.env'), 'utf8'));
+        assert.equal(site.COMPOSE_PROFILES, 'local,redis');
+        assert.match(site.REDIS_PASSWORD ?? '', /^[0-9a-f]{48}$/);
+        const ghost = env.toRecord(readFileSync(join(h.dir, 'ghost.env'), 'utf8'));
+        assert.equal(ghost.adapters__cache__Redis__host, `redis-${site.COMPOSE_PROJECT_NAME}`);
+        // From the secret file compose.yml mounts; the password is never in ghost.env.
+        assert.equal(ghost.adapters__cache__Redis__password_FILE, '/run/secrets/redis_password');
+        assert.equal(ghost.adapters__cache__Redis__password, undefined);
+        assert.ok(!readFileSync(join(h.dir, 'ghost.env'), 'utf8').includes(site.REDIS_PASSWORD!));
+        // The settings cache is read synchronously, so it must stay in memory.
+        assert.equal(ghost.adapters__cache__active, undefined);
+        assert.equal(ghost.adapters__cache__settings__adapter, undefined);
+        for (const cache of ['imageSizes', 'gscan', 'postsPublic', 'tagsPublic']) {
+            assert.equal(ghost[`adapters__cache__${cache}__adapter`], 'Redis');
+            assert.equal(ghost[`adapters__cache__${cache}__keyPrefix`], `${cache}:`);
+        }
+        assert.match(result.stdout, /Redis +Ghost's cache/);
     });
 });
 

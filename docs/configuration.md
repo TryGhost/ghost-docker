@@ -51,6 +51,7 @@ compose config` and other processes in those containers do not show them.
 | --- | --- | --- |
 | `ghost` | `database_password` | `database__connection__password_FILE`, Ghost's own `_FILE` support (Ghost 6.58.0 and later; this layout runs 6.61.0 or later) |
 | `db` | both | `MYSQL_PASSWORD_FILE` and `MYSQL_ROOT_PASSWORD_FILE`; the health check, `mysql-init` and the manager's dumps and loads read the files too |
+| `redis`, and `ghost` with it | `redis_password`, from `REDIS_PASSWORD` | Redis's configuration file, written from it at start, and its health check; Ghost's `adapters__cache__Redis__password_FILE` ([Redis](#redis)) |
 
 ActivityPub and its migration job read no password files yet, so they still
 receive `DATABASE_PASSWORD` in their environment (`MYSQL_PASSWORD` and
@@ -172,6 +173,7 @@ Adding one never changes the site mode:
 | `analytics` | `traffic-analytics` plus the Tinybird one-shot jobs | one long-running Node service (~100-200 MB RSS) and a Tinybird workspace |
 | `activitypub` | `activitypub`, `activitypub-migrate` | one long-running Node service (~150-250 MB RSS), one migration job per start, one extra MySQL database |
 | `mailpit` | `mailpit`, its inbox on `127.0.0.1:${MAILPIT_PORT}` | one long-running Go service (~20-30 MB RSS); its messages in `${MAILPIT_DATA_LOCATION}` |
+| `redis` | `redis`, Ghost's cache | one long-running service (~10 MB idle), plus at most `REDIS_MAXMEMORY` (64 MB) of cache. See [Redis](#redis) |
 | `supervisor` | `supervisor`, the manager image as a service | one long-running Node process; it holds the Docker socket. See [upgrade-supervisor.md](upgrade-supervisor.md) |
 
 `supervisor` reads `SUPERVISOR_UID`, `SUPERVISOR_GID`, `MANAGER_IMAGE_REF`
@@ -198,6 +200,58 @@ selection and schema deployment.
 
 Ghost is always published on the loopback interface only, in every mode, so
 it is never exposed publicly except through Caddy or your own proxy.
+
+### Redis
+
+`install --with redis` keeps Ghost's cache in a Redis of the site's own, as
+Ghost's [built-in Redis cache adapter](https://docs.ghost.org/config#cache-adapters)
+does. Ghost's in-memory cache stays the default; nothing else in the stack uses
+Redis.
+
+- **What it holds.** The image sizes, theme checks (`gscan`), and public posts
+  and tags caches, each under its own key prefix. The public posts and tags
+  caches are off without Redis; `ghost.env` turns them on
+  (`hostSettings__*Cache__enabled`), and Ghost empties them whenever the
+  site's content changes. The settings cache stays in Ghost's memory: Ghost
+  reads it synchronously.
+- **Private to the site.** Redis is only on the site's own network, as
+  `redis-<project>`, with no published port, never on the shared Caddy's
+  network. It requires `REDIS_PASSWORD` from `.env`, which Redis and Ghost
+  read as the `redis_password` secret, like the
+  [database passwords](#database-passwords-reach-containers-as-files): Ghost
+  through `adapters__cache__Redis__password_FILE` in `ghost.env`, so no
+  container's environment holds it. `config validate` reports the profile
+  without it. A site without Redis mounts the site's public `URL` in its
+  place, which nothing reads, because Compose refuses a secret whose variable
+  is unset.
+- **Disposable.** Nothing is persisted, and backups leave it out. Redis is
+  recreated, empty, whenever the site's Ghost image changes (an update, a
+  rollback or a restore), so no entry outlives the Ghost that wrote it.
+- **Bounded.** `REDIS_MAXMEMORY` (default `64mb`) caps it, evicting the least
+  recently used entries.
+- **An outage slows the site, never stops it.** While Redis is unreachable,
+  each cache read is a miss within half a second, Ghost logs the failed
+  reconnects, and it uses Redis again once it is back.
+
+To add Redis to an existing site, generate a password, then select the profile
+and point Ghost at it, with `PROJECT` the site's `COMPOSE_PROJECT_NAME`:
+
+```bash
+./ghost-docker config set .env REDIS_PASSWORD "$(openssl rand -hex 24)"
+./ghost-docker config set .env COMPOSE_PROFILES "$(./ghost-docker config get .env COMPOSE_PROFILES),redis"
+```
+
+Then add to `ghost.env` what `install --with redis` writes:
+`adapters__cache__Redis__host=redis-PROJECT`, `__port=6379`,
+`__password_FILE=/run/secrets/redis_password`, `__reuseConnection=true`,
+`__storeConfig__enableOfflineQueue=false` and `__getTimeoutMilliseconds=500`
+(each under `adapters__cache__Redis`); for each of `imageSizes`, `gscan`,
+`postsPublic` and `tagsPublic`, `adapters__cache__<cache>__adapter=Redis` and
+`adapters__cache__<cache>__keyPrefix=<cache>:`; and
+`hostSettings__postsPublicCache__enabled=true` and
+`hostSettings__tagsPublicCache__enabled=true`. Run `docker compose up -d`.
+To remove it, delete those `ghost.env` lines first, then the profile and
+`REDIS_PASSWORD`.
 
 ### Your own proxy
 

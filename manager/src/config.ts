@@ -154,6 +154,15 @@ export async function validateEnv(io: Io, dir: string): Promise<Finding[]> {
             findings.push(error(file, `${key} is empty`));
         }
     }
+    // Without it, Redis answers only inside its own container, and Ghost waits on it.
+    if (hasProfile(profiles, 'redis') && !values.REDIS_PASSWORD) {
+        findings.push(
+            error(
+                file,
+                'REDIS_PASSWORD is required with the redis profile; see docs/configuration.md#redis',
+            ),
+        );
+    }
 
     // A production site is served over HTTPS, by Caddy or the operator's own
     // proxy, on the host its URL names; that host is the site's domain.

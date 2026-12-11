@@ -12,7 +12,7 @@ Linear](https://linear.app/ghost/issue/PLA-412).
 | Outcome | Remaining work | Dependencies |
 | --- | --- | --- |
 | Tagged single-site production | S12 qualification | Existing image self-update, local and production import, backup and restore |
-| Later extensions | S11 ActivityPub credentials, S14 service references, S15 nightly transitions, S16 Redis | See each step |
+| Later extensions | S11 ActivityPub credentials, S14 service references, S15 nightly transitions, S16 Redis defaults and enabling | See each step |
 
 Qualify production on Linux with rootful Docker Engine. Local qualification also covers
 Docker Desktop, OrbStack and WSL2. Rootless Docker is best effort, not part of the
@@ -127,58 +127,21 @@ supervisor's status.
 
 ### S16 — Opt-in per-site Redis caching
 
-Repo: ghost-docker, verifying behavior against supported Ghost versions. Deps: S12 and
-existing configuration, installer, backup, upgrade, and secret interfaces; independent
-of S14 and S15. Follow the requirements below. Add `install --with redis` and the `redis`
-profile for existing sites, with the service, version-aware Ghost cache wiring, private
-network, healthchecks, credentials, resource policy, diagnostics, and enable/disable
-steps. Keep Redis per-site even when shared infra exists. Default installs are
-unchanged.
+`install --with redis` and the `redis` profile run a private, bounded,
+non-persistent Redis per site for Ghost's awaited caches, as
+[configuration.md](configuration.md#redis) describes. Default installs are unchanged.
+Remaining:
 
 Measure before proposing a default: memory and start-up cost of the extra service, and
 Ghost's response times with and without it, on a local install and a small production
-site, on supported Ghost versions. Link the measurements from the proposal; a default
-for production, and separately for local installs, is a later decision made from them.
+site. A default for production, and separately for local installs, is a later decision
+made from them.
 
-Acceptance: `--with redis` installs, local and production, use Redis; default installs
-start no Redis and behave as before; enabling and disabling it on an existing site keeps
-operator overrides. Verify real cache reads/writes and invalidation, resource limits,
-restart/outage/reconnect, upgrade/restore behavior, secret handling, and supported Ghost
-version coverage. Verify two sites behind the shared Caddy do not share cache data or
-expose Redis through its network, `ghost-ingress`. Specify cache rebuilding/persistence behavior
-explicitly. Do not wire speculative traffic-analytics/ActivityPub consumers until their
-released interfaces exist and their cache-versus-durable-state requirements are
-established.
+Enabling and disabling on an existing site is documented by hand; a manager command
+should do it, keeping operator overrides, and removing Ghost's cache settings before
+the profile. Add e2e coverage: a `--with redis` install, an outage, an update and a
+restore, and two sites behind the shared Caddy that share no cache.
 
-Ghost's in-memory cache remains the default. A default Redis would cost every site an
-extra container; separate evidence is needed for production and local defaults, as
-described above.
-
-Use a pinned supported Redis image, private site networking with no published host port,
-healthchecks, bounded memory, defined eviction/persistence settings, and credentials
-handled through the established secret/config interfaces. Configure the actual cache
-features and adapter schema supported by the selected Ghost image; review
-`docs/codebase/internal-caching.md`, the built-in Redis adapter, and [Ghost's cache
-documentation](https://docs.ghost.org/config#cache-adapters). Do not assume every older
-supported image accepts the same cache configuration. Incompatible images must use a
-documented supported configuration or fail preflight with the opt-out path, rather than
-producing a broken default install.
-
-For existing sites, document enabling it: add the profile, which the manager wires into
-Ghost's cache configuration, preserving operator cache overrides and exact image pins.
-Routine stack updates must not unexpectedly switch an existing cache backend. Disabling
-Redis must also remove/revert generated cache configuration; do not stop it while
-leaving Ghost pointed at it. Define/test startup ordering, runtime outage behavior,
-reconnects, cache invalidation after upgrade/restore, and the effect of opting out. Do
-not promise automatic runtime fallback unless the selected Ghost implementation actually
-provides it.
-
-Initial Redis use is rebuildable Ghost cache data. Explicitly document whether it is
-persisted for warm restarts and whether backups exclude/rebuild it. Potential later
-traffic-analytics/ActivityPub use is an extension point, not a claim of current Redis
-support. Before wiring any such consumer, verify its released configuration contract and
-distinguish disposable cache from durable queues/counters/salts/other state. Durable
-state needs appropriate persistence, eviction, isolation, backup/restore, and upgrade
-policy; separate instances when policies differ. Key prefixes or Redis logical DBs alone
-do not isolate memory/eviction/durability policies. Redis remains per-site behind the
-shared Caddy.
+Do not wire traffic-analytics or ActivityPub to Redis until their released
+configuration contracts exist and their disposable cache is distinguished from durable
+state, which needs persistence, backups and a separate instance.

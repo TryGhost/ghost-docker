@@ -71,7 +71,7 @@ and `src/config.ts` checks the configuration split. Operator keys are derived
 from Compose's interpolated variables, `.env.example`, `COMPOSE_*` and existing
 `.env` keys. Container-owned values are checked against Compose's resolved
 Ghost environment, including keys it reads from a file (`<key>_FILE`). The
-database passwords stay in `.env` and reach Ghost and MySQL only as Compose
+database passwords, and Redis's, stay in `.env` and reach Ghost, MySQL and Redis only as Compose
 secrets (ActivityPub, which reads no files yet, still from its environment); `src/fs.ts` keeps `.env` and `ghost.env` private on every write.
 
 `src/site.ts` defines names and profiles and reads operator settings.

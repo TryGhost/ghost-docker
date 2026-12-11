@@ -111,8 +111,17 @@ export function layoutOf(profiles: string): Layout {
 export const isInfra = (settings: SiteSettings): boolean =>
     hasProfile(settings.get('COMPOSE_PROFILES') ?? '', INFRA_PROFILE);
 
-/** Additive, per-site. `supervisor` runs the upgrade supervisor (docs/upgrade-supervisor.md). */
-export const OPTIONAL_PROFILES = ['analytics', 'activitypub', 'mailpit', 'supervisor'] as const;
+/**
+ * Additive, per-site. `supervisor` runs the upgrade supervisor
+ * (docs/upgrade-supervisor.md), and `redis` Ghost's cache (docs/configuration.md#redis).
+ */
+export const OPTIONAL_PROFILES = [
+    'analytics',
+    'activitypub',
+    'mailpit',
+    'redis',
+    'supervisor',
+] as const;
 
 /**
  * Optional profiles a production site must not select: Mailpit would catch

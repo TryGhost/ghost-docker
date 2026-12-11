@@ -41,14 +41,18 @@ export const INCOMPLETE_PROFILE = 'import-incomplete';
 
 // --- What install calls --------------------------------------------------------
 
+/** The services `--with` may add to an import. */
+const IMPORT_SERVICES = ['mailpit', 'redis'];
+
 /** Why these options cannot be combined with --import, if they cannot. */
 export function importConflict(flags: { with: readonly string[] }): string | null {
-    // Mailpit only replaces the mail transport; anything else would change
-    // what the imported site is.
-    const others = flags.with.filter((service) => service !== 'mailpit');
+    // Mailpit only replaces the mail transport, and Redis only where Ghost
+    // keeps its disposable cache; anything else would change what the
+    // imported site is.
+    const others = flags.with.filter((service) => !IMPORT_SERVICES.includes(service));
     if (others.length > 0) {
         return (
-            `--with ${others.join(',')} cannot be combined with --import; only mailpit can. Import the\n` +
+            `--with ${others.join(',')} cannot be combined with --import; only ${IMPORT_SERVICES.join(' and ')} can. Import the\n` +
             '  site first, then enable optional services; see docs/configuration.md.'
         );
     }
