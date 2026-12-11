@@ -504,8 +504,9 @@ services without the new settings, and a pull cannot write them.
 The migration keeps the project name, data, credentials and domains, moves
 Ghost's settings into `ghost.env`, pins the `next` image of the exact Ghost
 version running (6.61.0 or later; upgrade older sites on main first), and
-carries `caddy/Caddyfile` over as written. It checks everything before
-changing anything, takes a checked backup, and verifies the site through
+carries `caddy/Caddyfile` over as written. It also moves MySQL from 8.0 to
+8.4 LTS, which upgrades the database's files for good. It checks everything
+before changing anything, takes a checked backup, and verifies the site through
 Caddy; Ghost is down from the backup until the new layout starts. Edited
 stack files, and Compose files passed with `-f` rather than named in `.env`'s
 `COMPOSE_FILE`, stop it before anything changes. Afterwards, update with

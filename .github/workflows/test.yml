@@ -119,7 +119,7 @@ jobs:
         # stops before it when the runner already holds that port.
         include:
           - { name: Install, script: install, needs443: true }
-          - { name: Self-update, script: self-update }
+          - { name: Self-update, script: self-update, needs443: true }
           - { name: Ghost update, script: ghost-update }
           - { name: Upgrade supervisor, script: upgrade-supervisor }
           - { name: Ghost nightly channel, script: ghost-nightly }

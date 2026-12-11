@@ -294,6 +294,13 @@ you**, with two ways on:
 - If the release did not change the data (`docker compose logs` says what it
   did), `docker compose up -d` starts the previous release on it as it is.
 
+A release that moves MySQL to a newer version, as the move from 8.0 to 8.4 LTS
+does, always changes the data once its database has started: MySQL upgrades its
+data directory as it starts, and the earlier MySQL refuses it (`Cannot
+downgrade` in `docker compose logs db`). Then only the restore goes back, onto
+the MySQL the backup recorded. Updating such a release with `--no-backup` cannot
+be undone.
+
 The snapshot is left in `.ghost-docker-update/` until you remove it, and
 another update is refused while it is there. An update is never reported as
 done because `up` returned zero.

@@ -25,7 +25,9 @@ const MAIN = releasedMain();
 /** The Ghost-CLI-layout image main's site runs. */
 const OLD_GHOST = `sha256:${'5'.repeat(64)}`;
 const CADDY = `caddy:2.10.2-alpine@sha256:${'6'.repeat(64)}`;
-const DB = `mysql:8.0.44@sha256:${'4'.repeat(64)}`;
+const DB = `mysql:8.4.13@sha256:${'4'.repeat(64)}`;
+/** What main's layout runs: an older MySQL than this layout's. */
+const MAIN_DB = `mysql:8.0.46@sha256:${'3'.repeat(64)}`;
 
 const OLD_ENV = [
     '# Use the below flags to enable the Analytics or ActivityPub containers as well',
@@ -94,7 +96,11 @@ function config(_args: string[], envFile?: string): ProgramResult {
     const resolved = JSON.parse(
         resolvedProject(
             h.dir,
-            { ghost: legacy ? 'ghost:6-alpine' : values.GHOST_IMAGE_REF!, db: DB, caddy: CADDY },
+            {
+                ghost: legacy ? 'ghost:6-alpine' : values.GHOST_IMAGE_REF!,
+                db: legacy ? MAIN_DB : DB,
+                caddy: CADDY,
+            },
             {},
             envFile,
         ),
@@ -169,7 +175,7 @@ beforeEach(() => {
     });
     h.daemon.containers = [
         container('ghost', 'ghost:6-alpine', OLD_GHOST),
-        container('db', DB, `sha256:${'4'.repeat(64)}`),
+        container('db', MAIN_DB, `sha256:${'3'.repeat(64)}`),
         container('caddy', CADDY, `sha256:${'6'.repeat(64)}`),
     ];
     h.daemon.gitRun = (args) => {
@@ -191,7 +197,8 @@ beforeEach(() => {
         }
     };
 
-    site = scriptSite(h, config, { ghost: REFERENCE, db: DB, caddy: CADDY });
+    // Each layout's own MySQL, as config resolves it: main's, then this one's.
+    site = scriptSite(h, config, { ghost: REFERENCE, caddy: CADDY });
     site.running.add('ghost').add('db').add('caddy');
     site.onUp = () => site.running.add('caddy');
     const scripted = h.daemon.run!;
@@ -374,6 +381,11 @@ describe('migrating the released main layout', () => {
         assert.match(result.stderr, /The site needs you/);
         assert.match(result.stderr, /Nothing was loaded over them/);
         assert.match(result.stderr, /docker compose up -d/);
+        // main's MySQL 8.0 cannot open the files this layout's 8.4 upgraded.
+        assert.match(
+            result.stderr,
+            /The new layout's mysql:8\.4\.13@sha256:4{64} upgraded the database's files as it started, and mysql:8\.0\.46@sha256:3{64} cannot open them: first, in compose\.override\.yml, set the db service's image to mysql:8\.4\.13@sha256:4{64}/,
+        );
         assert.match(result.stderr, /restore --yes backups\//);
         // The snapshot stays for the operator; everything else is main's again.
         const after = files();

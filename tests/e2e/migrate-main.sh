@@ -190,19 +190,26 @@ expect_status 1
 expect_output 'The site needs you'
 expect_output 'Nothing was loaded over them'
 expect_output 'docker compose up -d'
+# The new layout's MySQL 8.4 upgraded the database's files, which main's 8.0
+# cannot open: main's layout starts again only on 8.4.
+db_84=$(sed -n '/^  db:$/,/^    image:/s/^    image: //p' "$ROOT/compose.yml")
+expect_output "cannot open them: first, in compose\\.override\\.yml, set the db service's image to ${db_84//./\\.}"
 [[ $(fingerprint "$S") == "$before" ]] || fail "main's files were not put back" "$(diff <(printf '%s\n' "$before") <(fingerprint "$S") || true)"
 [[ -z $(compose_in "$S" ps -q) ]] || fail "the migrated site was left running" "$(compose_in "$S" ps)"
 ok "stopped, with main's files back"
 
-# The operator's part: the snapshot and the backup are no longer needed.
+# The operator's part: the snapshot and the backup are no longer needed, and
+# main's layout runs the MySQL that upgraded its data, as the advice says.
 rm -rf "$S/.ghost-docker-update" "$S/backups"
 cp "$WORK/override.yml" "$S/compose.override.yml"
-run compose_in "$S" up -d
+printf '  db:\n    image: %s\n' "$db_84" >>"$S/compose.override.yml"
+run bash -c 'cd "$1" && docker compose up -d' _ "$S"
 expect_status 0
 wait_for_ghost
+[[ $(docker inspect -f '{{.Config.Image}}' "$(compose_in "$S" ps -q db)") == "$db_84" ]] || fail "main's MySQL is not $db_84"
 [[ $(root_sql 'SELECT note FROM e2e_marker') == kept ]] || fail "the marker row is gone"
 [[ $(https /e2e-custom) == 'custom route kept' ]] || fail "main's site does not answer again"
-ok "main's layout starts again on its data"
+ok "main's layout starts again on its data, on $db_84"
 
 # --- The migration --------------------------------------------------------------------
 
@@ -239,8 +246,13 @@ grep -q 'DATABASE_ROOT_PASSWORD' <<<"$now" && fail "Ghost receives .env's root p
 docker volume inspect "${project}_caddy_data" >/dev/null || fail "Caddy's volume is not the site's"
 [[ $(find "$S/backups" -mindepth 1 -maxdepth 1 -type d | wc -l) -eq 1 ]] || fail "there is not one backup"
 [[ ! -e $S/.ghost-docker-update && ! -e $S/.ghost-docker.lock ]] || fail "the migration left its snapshot or lock"
-ok "Ghost $version on its next image, project, volumes, data, routes and override kept"
+[[ $(docker inspect -f '{{.Config.Image}}' "$(compose_in "$S" ps -q db)") == "$db_84" ]] || fail "MySQL is not $db_84"
+[[ $(root_sql 'SELECT DISTINCT plugin FROM mysql.user') == caching_sha2_password ]] ||
+    fail "accounts use other plugins than caching_sha2_password" "$(root_sql 'SELECT user, plugin FROM mysql.user')"
+ok "Ghost $version on its next image, MySQL $db_84, project, volumes, data, routes and override kept"
 
+# The advice's last part: the release's compose.yml names that MySQL itself.
+cp "$WORK/override.yml" "$S/compose.override.yml"
 run "$S/ghost-docker" --dir "$S" check
 expect_status 0
 ok "check passes"

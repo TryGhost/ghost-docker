@@ -48,10 +48,10 @@
 			pinDigests: false,
 		},
 		{
-			description: "Restrict MySQL to patch updates only within 8.0",
+			description: "Restrict MySQL to patch updates only within 8.4 LTS",
 			matchDatasources: ["docker", "docker-compose"],
 			matchPackageNames: ["mysql"],
-			allowedVersions: "~8.0",
+			allowedVersions: "~8.4",
 		},
 	],
 }
