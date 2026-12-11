@@ -12,6 +12,7 @@ import type { Context } from '../context.ts';
 import { CliError, describeError, EXIT, UsageError } from '../errors.ts';
 import { refuseForeignProject } from '../project.ts';
 import { atomicWrite, makePrivate } from '../fs.ts';
+import { acquireLock } from '../lock.ts';
 import type { Io } from '../io.ts';
 import { isReleasedMainLayout, migrateReleasedMain } from '../legacy.ts';
 import {
@@ -319,7 +320,13 @@ export const selfUpdateCommand = defineCommand({
             return report(update, decided);
         }
         if (decided === 'current') {
-            makeSettingsPrivate(io, dir);
+            // Under the lock: an update's snapshot would put a readable mode back.
+            const lock = acquireLock(dir, 'self-update');
+            try {
+                makeSettingsPrivate(io, dir);
+            } finally {
+                lock.release();
+            }
             io.stdout(`This site already runs ${describeStack(to)}. Nothing to update.\n`);
             return EXIT.ok;
         }
