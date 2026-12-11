@@ -140,8 +140,17 @@ jobs:
         with:
           node-version: ${{ matrix.node }}
 
+      - uses: ./.github/actions/host-ports
+        with:
+          when: before the test
+
       - name: ${{ matrix.name }} end to end
         run: tests/e2e/${{ matrix.script }}.sh
+
+      - uses: ./.github/actions/host-ports
+        if: failure()
+        with:
+          when: after it failed
 
   # A real Ghost-CLI production site (MySQL, systemd, nginx on port 80, an
   # admin domain) moved to Docker on the same server, as docs/install.md says:
@@ -173,10 +182,19 @@ jobs:
           sudo apt-get install --yes nginx
           sudo systemctl start nginx mysql
 
+      - uses: ./.github/actions/host-ports
+        with:
+          when: before the test
+
       - name: Production import end to end
         env:
           GD_TEST_HOST_CHANGES: "1"
         run: tests/e2e/production-import.sh
+
+      - uses: ./.github/actions/host-ports
+        if: failure()
+        with:
+          when: after it failed
 
   # macOS's system bash is 3.2, which the launcher has to run on. GitHub's
   # macOS runners have no Docker daemon, so the half of the test that runs the

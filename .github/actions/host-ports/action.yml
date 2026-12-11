@@ -1,0 +1,39 @@
+name: Host ports
+description: >-
+  Reports what holds ports 80 and 443 on the runner, with the process and
+  systemd unit behind each listener, and the containers running. Caddy
+  needs both, and jobs have failed with "address already in use" on 443
+  before starting anything of their own. It reports and never stops anything.
+
+inputs:
+  when:
+    description: When this runs, as the report names it, such as "before the test"
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - name: What holds ports 80 and 443 ${{ inputs.when }}
+      shell: bash
+      env:
+        WHEN: ${{ inputs.when }}
+      run: |
+        set -uo pipefail
+        listeners=$(sudo ss -Hltnp '( sport = :80 or sport = :443 )')
+        if [[ -z $listeners ]]; then
+            echo "Nothing listens on 80 or 443 $WHEN."
+        else
+            # Production import's nginx holds 80 on purpose; 443 is what failed.
+            if grep -qE ':443 ' <<<"$listeners"; then
+                echo "::warning::Port 443 is held $WHEN: see this step's log"
+            fi
+            echo "Listening on 80 or 443 $WHEN:"
+            echo "$listeners"
+            grep -oE 'pid=[0-9]+' <<<"$listeners" | cut -d= -f2 | sort -u | while read -r pid; do
+                echo
+                ps -o pid=,ppid=,user=,lstart=,unit=,args= -p "$pid" || echo "$pid: gone"
+            done
+        fi
+        echo
+        echo "Containers $WHEN:"
+        docker ps --all --format '{{.Names}}  {{.Status}}  {{.Ports}}  {{.Image}}'
