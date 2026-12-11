@@ -32,6 +32,11 @@ x-logging: &default-logging
     max-size: ${LOG_MAX_SIZE:-10m}
     max-file: "${LOG_MAX_FILE:-3}"
 
+# The Ghost image a site runs: its pinned reference, or its image and tag.
+# Ghost, the tinybird-sync job that copies files out of it, and Redis's
+# label, which recreates the cache when it changes, all name it from here.
+x-ghost-image: &ghost-image ${GHOST_IMAGE_REF:-${GHOST_IMAGE:-ghost}:${GHOST_VERSION:-6-next-alpine}}
+
 x-site-labels: &site-labels
   org.ghost.docker.managed: "true"
   org.ghost.docker.site: ${COMPOSE_PROJECT_NAME:-ghost}
@@ -39,8 +44,7 @@ x-site-labels: &site-labels
 
 services:
   ghost:
-    # Do not alter this without updating the Tinybird Sync container as well
-    image: ${GHOST_IMAGE_REF:-${GHOST_IMAGE:-ghost}:${GHOST_VERSION:-6-next-alpine}}
+    image: *ghost-image
     restart: ${RESTART_POLICY:-unless-stopped}
     profiles: [local, production, no-caddy, shared-caddy]
     labels:
@@ -374,7 +378,7 @@ services:
     labels:
       <<: *site-labels
       org.ghost.docker.lifecycle: long-running
-      org.ghost.docker.cache-for: ${GHOST_IMAGE_REF:-${GHOST_IMAGE:-ghost}:${GHOST_VERSION:-6-next-alpine}}
+      org.ghost.docker.cache-for: *ghost-image
     logging: *default-logging
     user: redis
     expose:
@@ -449,8 +453,7 @@ services:
     tty: false
 
   tinybird-sync:
-    # Do not alter this without updating the Ghost container as well
-    image: ${GHOST_IMAGE_REF:-${GHOST_IMAGE:-ghost}:${GHOST_VERSION:-6-next-alpine}}
+    image: *ghost-image
     restart: "no"
     profiles: [analytics]
     labels:
