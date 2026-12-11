@@ -4,12 +4,14 @@
 import assert from 'node:assert/strict';
 import {
     appendFileSync,
+    chmodSync,
     cpSync,
     existsSync,
     mkdirSync,
     readdirSync,
     readFileSync,
     rmSync,
+    statSync,
     writeFileSync,
 } from 'node:fs';
 import { join } from 'node:path';
@@ -266,14 +268,16 @@ describe('an update between releases', () => {
         assert.deepEqual(compose, []);
     });
 
-    test('the same release is nothing to do', async () => {
+    test('the same release is nothing to do, but a readable .env is made private', async () => {
         managerId = FIRST;
         release('v0.1.0-beta.1');
+        chmodSync(join(h.dir, '.env'), 0o644);
         const before = snapshot();
         const result = await update();
         assert.equal(result.code, 0, result.stderr);
         assert.match(result.stdout, /already runs v0\.1\.0-beta\.1/);
         assert.deepEqual(snapshot(), before);
+        assert.equal(statSync(join(h.dir, '.env')).mode & 0o777, 0o600);
     });
 });
 

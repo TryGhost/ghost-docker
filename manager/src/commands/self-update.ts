@@ -319,6 +319,7 @@ export const selfUpdateCommand = defineCommand({
             return report(update, decided);
         }
         if (decided === 'current') {
+            makeSettingsPrivate(io, dir);
             io.stdout(`This site already runs ${describeStack(to)}. Nothing to update.\n`);
             return EXIT.ok;
         }
@@ -521,6 +522,16 @@ async function updateInfra(
 
 const RELOAD = 'caddy reload --config /etc/caddy/Caddyfile';
 
+/**
+ * `.env` and `ghost.env` made 0600 when others can read them, even when there
+ * is nothing to update: they hold the database passwords and Ghost's secrets.
+ */
+function makeSettingsPrivate(io: Io, dir: string): void {
+    for (const file of makePrivate([join(dir, ENV_FILE), join(dir, GHOST_ENV_FILE)])) {
+        ok(io, relative(dir, file), 'made 0600: it holds credentials');
+    }
+}
+
 /** `up --wait` (Caddy healthy by its own check), then its configuration reloaded. */
 async function caddyUp(io: Io, dir: string, spinner: string): Promise<void> {
     await upAndWait(io, dir, spinner);
@@ -626,10 +637,7 @@ async function apply(update: Update, backup: boolean): Promise<number> {
                 atomicWrite(envPath, env.set(settings, 'MANAGER_IMAGE_REF', to.image!));
                 ok(io, ENV_FILE, `MANAGER_IMAGE_REF=${to.image!}, for the upgrade supervisor`);
             }
-            // They hold the database passwords and Ghost's own secrets.
-            for (const file of makePrivate([envPath, join(dir, GHOST_ENV_FILE)])) {
-                ok(io, relative(dir, file), 'made 0600: it holds credentials');
-            }
+            makeSettingsPrivate(io, dir);
 
             await requireValid(io, dir, 'this release');
         },

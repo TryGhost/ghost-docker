@@ -31,12 +31,13 @@ admin domain the host of `ADMIN_URL`. A production `URL` must be `https://`.
 Caddy serves the addresses in `caddy/sites/site.caddy`; `check` asks it for
 each host, so a change to one that is not made to the other is reported.
 
-Both files hold credentials and must be readable by their owner only. The
-manager writes them atomically, mode `0600`, and keeps an existing file's mode
-only while it is private (`0600`, `0640` or `0400`): any write by `install`,
-`config set`, `update`, `self-update` or `restore` makes a file others can read
-`0600`, and `self-update` and `restore` do so even when they write nothing to
-it. `config validate` warns about one that is not private.
+Both files hold credentials, so no one but their owner (and, at `0640`, the
+owner's group) may read them. The manager writes them atomically, mode `0600`,
+and keeps an existing file's mode only while it is private (`0600`, `0640` or
+`0400`): any write by `install`, `config set`, `update`, `self-update` or
+`restore` makes a file others can read `0600`, and `self-update` and `restore`
+do so even when they write nothing to it. `config validate` warns about one
+that is not private.
 
 ### Database passwords reach containers as files
 

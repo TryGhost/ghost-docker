@@ -127,7 +127,9 @@ ok "generated credentials"
 
 # The passwords reach the containers as secret files, never in their configuration.
 for service in ghost db; do
-    if docker inspect "$(compose_in "$A" ps -q "$service")" | grep -qF -e "$password" -e "$(setting "$A" DATABASE_ROOT_PASSWORD)"; then
+    inspected=$(docker inspect "$(compose_in "$A" ps -q "$service")") ||
+        fail "the $service container could not be inspected"
+    if grep -qF -e "$password" -e "$(setting "$A" DATABASE_ROOT_PASSWORD)" <<<"$inspected"; then
         fail "the $service container's configuration holds a database password"
     fi
 done

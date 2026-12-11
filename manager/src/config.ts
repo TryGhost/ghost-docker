@@ -341,9 +341,10 @@ export async function validateGhostEnv(
         // `environment` entry took precedence. Neither value is shown: the
         // container's own are database passwords and the like.
         // A key the container reads from a file (`<key>_FILE`, a suffix Ghost
-        // matches in any case): Ghost refuses to start with both.
+        // matches in any case): Ghost refuses to start with both. An empty
+        // reference reads nothing, and Ghost ignores it.
         const fromFile = Object.keys(container ?? {}).find(
-            (each) => each.toLowerCase() === `${key.toLowerCase()}_file`,
+            (each) => each.toLowerCase() === `${key.toLowerCase()}_file` && container?.[each],
         );
         if (fromFile !== undefined) {
             findings.push(
