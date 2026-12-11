@@ -65,11 +65,24 @@ const OPERATOR_GUIDE = 'https://github.com/TryGhost/ghost-docker/blob/next-docke
 async function nightlyUpdates(io: Io, metadata: Metadata): Promise<Found> {
     const from = metadata.ghost;
     const latest = await resolveGhost(io, NIGHTLY_LATEST, from.image);
-    if (latest.digest === from.digest || valid(latest.version) === null) {
+    // What the pull resolved, for an offer that does not appear: a registry
+    // mirror can serve an older `latest`, which looks like nothing newer.
+    const found = (verdict: string) =>
+        io.stdout(
+            `${from.image}:${NIGHTLY_LATEST} is ${latest.digest} (Ghost ${latest.version}, built ${latest.created ?? 'at an unknown time'}); ` +
+                `the site runs ${from.digest}: ${verdict}.\n`,
+        );
+    if (latest.digest === from.digest) {
+        found('the same build');
+        return NOTHING;
+    }
+    if (valid(latest.version) === null) {
+        found('its version is not one to compare');
         return NOTHING;
     }
     const entry = { component: 'ghost', fromVersion: from.version, toVersion: latest.version };
     if (major(latest.version) !== major(from.version)) {
+        found('another major, offered as a manual step');
         return {
             oneClick: [],
             manual: [
@@ -86,7 +99,12 @@ async function nightlyUpdates(io: Io, metadata: Metadata): Promise<Found> {
     // A failure to read the site's build propagates: a failed check, which
     // discover() reports, keeping the last result. Older or unorderable
     // builds are nothing to offer; the job orders them again before it runs.
-    if ((await nightlyOrder(io, from, latest)).order !== 'newer') {
+    const { order, built } = await nightlyOrder(io, from, latest);
+    found(
+        `${order === 'unknown' ? 'cannot be ordered against' : `${order} than`} the site's build, ` +
+            `built ${built ?? 'at an unknown time'}`,
+    );
+    if (order !== 'newer') {
         return NOTHING;
     }
     return { oneClick: [offerOf(from.version, latest)], manual: [] };

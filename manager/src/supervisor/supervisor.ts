@@ -480,6 +480,9 @@ export class Supervisor {
     }
 
     async rediscover(): Promise<void> {
+        // Start and end, so a check that never returns shows in the log.
+        this.io.stdout('Checking for updates.\n');
+        const started = Date.now();
         try {
             this.discovery = await this.options.discover({
                 io: this.io,
@@ -488,6 +491,19 @@ export class Supervisor {
                 now: this.now(),
             });
             this.records.writeDiscovery(this.discovery);
+            const { oneClick, manual, diagnostics } = this.discovery;
+            const listed = (entries: readonly { component: string; toVersion: string }[]) =>
+                entries.map((entry) => `${entry.component} ${entry.toVersion}`).join(', ') ||
+                'none';
+            this.io.stdout(
+                `Checked for updates in ${Math.round((Date.now() - started) / 1000)}s: ` +
+                    `one-click ${listed(oneClick)}; manual ${listed(manual)}.\n` +
+                    diagnostics
+                        .map(
+                            (entry) => `  ${entry.message} ${entry.details ?? ''}`.trimEnd() + '\n',
+                        )
+                        .join(''),
+            );
         } catch (error) {
             this.io.stderr(`Checking for updates failed: ${(error as Error).message}\n`);
         }
