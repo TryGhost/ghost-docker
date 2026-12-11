@@ -371,9 +371,9 @@ export function placeAdminFiles(
 /**
  * MySQL's data directory grows by more than the dump it loads: the tables with
  * their indexes, and the binary log, which records every row loaded. Measured
- * with MySQL 8.0.44 as this stack runs it, a dump of long posts grew it by 3.1
- * times (tables 2.1, binary log 1.0) and one of many small member rows by 3.7
- * (tables 2.9, binary log 0.8).
+ * with MySQL 8.0.44, as this stack then ran it, a dump of long posts grew it by
+ * 3.1 times (tables 2.1, binary log 1.0) and one of many small member rows by
+ * 3.7 (tables 2.9, binary log 0.8).
  */
 const DATABASE_GROWTH = 4;
 /**

@@ -401,6 +401,22 @@ describe('migrating the released main layout', () => {
         );
     });
 
+    test("after a failed start, the advice pins MySQL in the override main's COMPOSE_FILE loads", async () => {
+        // compose.override.yml exists, but COMPOSE_FILE does not name it: Compose never reads it.
+        writeFileSync(join(h.dir, 'compose.ipv6.yml'), 'services: {}\n');
+        writeFileSync(
+            join(h.dir, '.env'),
+            `${OLD_ENV}COMPOSE_FILE="compose.yml:compose.ipv6.yml"\n`,
+        );
+        site.ups.push(failed(1, 'container ghost is unhealthy'));
+        const result = await migrate();
+        assert.equal(result.code, 1);
+        assert.match(
+            result.stderr,
+            /cannot open them: first, in compose\.ipv6\.yml, set the db service's image to mysql:8\.4\.13/,
+        );
+    });
+
     test('a second run waits for no one: another holding the lock is refused, its snapshot kept', async () => {
         // Another migration, part-way through: its lock and its snapshot.
         const other = acquireLock(
