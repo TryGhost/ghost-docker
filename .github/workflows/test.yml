@@ -124,7 +124,9 @@ jobs:
           - { name: Migration from the released main layout, script: migrate-main }
           - { name: Backup and restore, script: backup }
           - { name: Shared Caddy, script: shared-caddy }
-          - { name: Import, script: import, node: "22" }
+          # 22.24 or later: Ghost 6.83.0 refuses older 22.x, and "22" can
+          # resolve to an older one the runner has cached.
+          - { name: Import, script: import, node: "22.24" }
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
 
@@ -159,7 +161,8 @@ jobs:
 
       - uses: actions/setup-node@2028fbc5c25fe9cf00d9f06a71cc4710d4507903 # v6.0.0
         with:
-          node-version: "22"
+          # As the Import job: Ghost 6.83.0 needs 22.24 or later.
+          node-version: "22.24"
 
       # Ghost-CLI installed globally: its systemd service runs it as the
       # `ghost` user, which cannot reach npx's cache in the runner's home.
