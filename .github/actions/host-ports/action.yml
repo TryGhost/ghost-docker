@@ -3,12 +3,19 @@ description: >-
   Reports what holds ports 80 and 443 on the runner, with the process and
   systemd unit behind each listener, and the containers running. Caddy
   needs both, and jobs have failed with "address already in use" on 443
-  before starting anything of their own. It reports and never stops anything.
+  before starting anything of their own. It never stops anything; with
+  require-443-free, it fails the job when 443 is already held.
 
 inputs:
   when:
     description: When this runs, as the report names it, such as "before the test"
     required: true
+  require-443-free:
+    description: >-
+      "true" to fail the job when something already listens on 443, for a test
+      that publishes Caddy there: it would fail minutes later on the same port.
+    required: false
+    default: "false"
 
 runs:
   using: composite
@@ -17,14 +24,16 @@ runs:
       shell: bash
       env:
         WHEN: ${{ inputs.when }}
+        REQUIRE_443_FREE: ${{ inputs.require-443-free }}
       run: |
         set -uo pipefail
         listeners=$(sudo ss -Hltnp '( sport = :80 or sport = :443 )')
+        held=$(grep -E ':443 ' <<<"$listeners" || true)
         if [[ -z $listeners ]]; then
             echo "Nothing listens on 80 or 443 $WHEN."
         else
             # Production import's nginx holds 80 on purpose; 443 is what failed.
-            if grep -qE ':443 ' <<<"$listeners"; then
+            if [[ -n $held && $REQUIRE_443_FREE != true ]]; then
                 echo "::warning::Port 443 is held $WHEN: see this step's log"
             fi
             echo "Listening on 80 or 443 $WHEN:"
@@ -37,3 +46,11 @@ runs:
         echo
         echo "Containers $WHEN:"
         docker ps --all --format '{{.Names}}  {{.Status}}  {{.Ports}}  {{.Image}}'
+        if [[ -n $held && $REQUIRE_443_FREE == true ]]; then
+            # Nothing of the job's own runs yet, so the runner holds it: on
+            # some hosted runners, GitHub's egress proxy listens on 127.0.0.2:443,
+            # and Docker cannot then publish Caddy on 0.0.0.0:443.
+            holders=$(grep -oE '\("[^"]+"' <<<"$held" | tr -d '("' | sort -u | paste -sd, -)
+            echo "::error::Port 443 is already held on this runner (by ${holders:-an unknown process}), so this test's Caddy cannot start. Nothing of the test ran: re-run the job on another runner."
+            exit 1
+        fi
