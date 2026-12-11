@@ -69,6 +69,7 @@ import { observeSite, resolveConfig, resolveSite, type ResolvedSite } from './re
 import { heading, note, ok } from './report.ts';
 import {
     COMPOSE_FILE,
+    COMPOSE_OVERRIDE_FILE,
     ENV_EXAMPLE_FILE,
     ENV_FILE,
     generatedSettings,
@@ -142,6 +143,16 @@ interface Plan {
     /** Overrides other than compose.override.yml, relative to the site. */
     readonly overrides: string[];
     readonly port: number;
+    /**
+     * The MySQL image main's layout resolves, the one this layout does, and
+     * the override main's layout loads last, relative to the site: null when
+     * .env's COMPOSE_FILE names none.
+     */
+    readonly mysql: {
+        readonly before: string;
+        readonly after: string;
+        readonly override: string | null;
+    };
 }
 
 /**
@@ -482,6 +493,17 @@ async function prepare(
         hadCaddyfile: original !== undefined,
         overrides,
         port,
+        mysql: {
+            before: before.services.db?.image ?? '',
+            after: after.services.db?.image ?? '',
+            // Without COMPOSE_FILE, Compose loads compose.override.yml once it exists.
+            override:
+                before.files.length > 1
+                    ? relative(dir, before.files.at(-1)!)
+                    : old.COMPOSE_FILE
+                      ? null
+                      : COMPOSE_OVERRIDE_FILE,
+        },
     };
 }
 
@@ -795,6 +817,10 @@ async function recover(
         reportRestored(io, dir, outcome, wording);
     }
     const { problems, running, filesBack } = outcome;
+    // A newer MySQL upgrades the database's files as it starts, and main's
+    // older one cannot open them again: main's layout starts only on the newer.
+    const { mysql } = plan;
+    const upgraded = servicesChanged && mysql.before !== mysql.after;
     reportNeedsOperator(
         io,
         dir,
@@ -813,7 +839,9 @@ async function recover(
             choices: filesBack
                 ? [
                       {
-                          does: 'Start the site as it was, on its data as it is',
+                          does: upgraded
+                              ? `Start the site as it was, on its data as it is. The new layout's ${mysql.after} upgraded the database's files as it started, and ${mysql.before} cannot open them: first, ${mysql.override === null ? `add an override of your own, such as ${COMPOSE_OVERRIDE_FILE}, to COMPOSE_FILE in .env, and in it` : `in ${mysql.override},`} set the db service's image to ${mysql.after}, and remove that again once the migration has run`
+                              : 'Start the site as it was, on its data as it is',
                           commands: ['docker compose up -d'],
                       },
                       ...(backup === null

@@ -18,8 +18,10 @@ Qualify production on Linux with rootful Docker Engine. Local qualification also
 Docker Desktop, OrbStack and WSL2. Rootless Docker is best effort, not part of the
 supported qualification matrix. Daily start, stop and logs stay with Compose. Stack
 self-update remains image-only; checkout operators use Git and Compose and retain
-backup/restore. Automatic major Ghost/MySQL upgrades and arbitrary downgrades are
-outside the planned scope.
+backup/restore. Automatic major Ghost upgrades and arbitrary downgrades are outside
+the planned scope. MySQL changes only with a release's pin, as the move from 8.0 to
+8.4 LTS before S12 does; going back to an earlier MySQL means restoring the backup
+taken before the update.
 
 ### S11 — ActivityPub's own database credentials, as secret files
 

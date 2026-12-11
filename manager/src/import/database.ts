@@ -160,11 +160,11 @@ export function rowMismatches(
 
 /**
  * mysqldump records who defined each view and trigger (`DEFINER=`), and only
- * an account with SET_USER_ID may create an object on another's behalf. The
- * load runs as the site's own user precisely so that it has no such
- * privilege, so these clauses are dropped and the objects belong to the
- * site's user, which is the account Ghost connects as. Only mysqldump's own
- * version-comment lines are rewritten:
+ * an account with SET_ANY_DEFINER (SET_USER_ID before MySQL 8.2) may create an
+ * object on another's behalf. The load runs as the site's own user precisely
+ * so that it has no such privilege, so these clauses are dropped and the
+ * objects belong to the site's user, which is the account Ghost connects as.
+ * Only mysqldump's own version-comment lines are rewritten:
  *
  *   /*!50013 DEFINER=`root`@`%` SQL SECURITY DEFINER *\/         (views)
  *   /*!50003 CREATE*\/ /*!50017 DEFINER=`root`@`%`*\/ /*!50003 TRIGGER ... (triggers)

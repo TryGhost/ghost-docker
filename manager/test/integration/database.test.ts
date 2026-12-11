@@ -83,7 +83,7 @@ test('unfiltered, a root DEFINER is refused by the server, so the filter is what
     writeFileSync(join(root, 'definer.sql'), dump('definer'));
     const result = await load('definer.sql', false);
     assert.notEqual(result.exitCode, 0);
-    assert.match(result.stderr, /ERROR 1227 .*SUPER or SET_USER_ID/);
+    assert.match(result.stderr, /ERROR 1227 .*SUPER or SET_ANY_DEFINER/);
 });
 
 test('SQL cut off mid-statement fails the load, naming the line', async () => {
