@@ -25,6 +25,7 @@ import {
     channelImage,
     GHOST_CHANNELS,
     ghostChannelOf,
+    nightlyTrack,
     resolveGhost,
     UPGRADE_ADAPTER,
     type ResolvedGhost,
@@ -186,7 +187,7 @@ const options = z
             .string()
             .optional()
             .describe(
-                'A Ghost version (6.61.0) or image tag (6-next-alpine); on the nightly channel, a build date (20261015) or latest. Resolved to an exact digest.',
+                'A Ghost version (6.61.0) or image tag (6-next-alpine); on the nightly channel, a major (7), a build date (20261015 or 7-20261015), or latest. Resolved to an exact digest.',
             ),
         ghostImage: z
             .string()
@@ -204,7 +205,7 @@ const options = z
             .enum(GHOST_CHANNELS, refused('must be stable or nightly'))
             .default('stable')
             .describe(
-                "Ghost's channel: stable releases, or nightly builds of Ghost's main branch (ghost/nightly), for testing only. Default: stable.",
+                "Ghost's channel: stable releases, or Ghost's nightly builds (ghost/nightly), for testing only. Default: stable.",
             ),
         with: services
             .default([])
@@ -1135,7 +1136,7 @@ function printSummary(site: Site, importing: Importing | null) {
                   ]),
             ...(ghostChannelOf(ghost.image) === 'nightly'
                 ? [
-                      `  Channel      nightly: a build of Ghost's main branch, for testing, ${production ? 'which this production site should not run' : 'never for production'}`,
+                      `  Channel      nightly: builds of Ghost ${nightlyTrack(ghost.version) ?? ghost.version}, which it follows, for testing, ${production ? 'which this production site should not run' : 'never for production'}`,
                   ]
                 : []),
             `  Loopback     127.0.0.1:${site.port}${intent.layout === NO_CADDY_PROFILE ? ', for your proxy' : ''}`,

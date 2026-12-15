@@ -7,7 +7,15 @@ import { relative } from 'node:path';
 import { major, valid } from 'semver';
 import { defineCommand, flag } from '../command.ts';
 import { EXIT, UsageError } from '../errors.ts';
-import { ghostChannelOf, NIGHTLY_LATEST, NIGHTLY_TAG, resolveGhost, variantOf } from '../ghost.ts';
+import {
+    ghostChannelOf,
+    NIGHTLY_LATEST,
+    NIGHTLY_TAG,
+    NIGHTLY_TAG_FORMS,
+    nightlyTrack,
+    resolveGhost,
+    variantOf,
+} from '../ghost.ts';
 import {
     directionTo,
     ghostUpdatePlan,
@@ -44,12 +52,16 @@ function requestedVersion(positionals: string[]): string | null {
     return bare;
 }
 
-/** What `update` was asked for on the nightly channel: latest, or a build's date. */
-function requestedBuild(positionals: string[]): string {
-    const [requested = NIGHTLY_LATEST] = positionals;
+/**
+ * What `update` was asked for on the nightly channel: a tag, or by default the
+ * newest build of the site's own major, `<major>`. Moving to another major is
+ * a manual step, never the default.
+ */
+function requestedBuild(positionals: string[], version: string): string {
+    const [requested = nightlyTrack(version) ?? NIGHTLY_LATEST] = positionals;
     if (!NIGHTLY_TAG.test(requested)) {
         throw new UsageError(
-            `this site follows Ghost's nightly builds, which are chosen by date, such as 20261015, or latest: got '${requested}'`,
+            `this site follows Ghost's nightly builds, which are chosen by ${NIGHTLY_TAG_FORMS}: got '${requested}'`,
         );
     }
     return requested;
@@ -72,7 +84,7 @@ export const updateCommand = defineCommand({
         // Pulled while the site keeps running: the slowest step, kept out of the outage.
         const variant = variantOf(from.tag);
         const tag = nightly
-            ? requestedBuild(positionals)
+            ? requestedBuild(positionals, from.version)
             : requested === null
               ? `${major(from.version)}-${variant}`
               : `${requested}-${variant}`;

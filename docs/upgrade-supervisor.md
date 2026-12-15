@@ -83,8 +83,8 @@ without rules of its own for any component.
 | --- | --- | --- |
 | Newer Ghost in the site's major | `oneClick` | — |
 | The next Ghost major exists | `manual` | Major upgrades are not run from Admin. Points to the operator guide. |
-| A nightly site's `latest` is a newer build of its major ([Ghost channel](configuration.md#ghost-channel)) | `oneClick` | — |
-| A nightly site's `latest` is of the next major | `manual` | Major upgrades are not run from Admin. |
+| A nightly site's major tag (`ghost/nightly:7` for a site on Ghost 7) is a newer build ([Ghost channel](configuration.md#ghost-channel)) | `oneClick` | — |
+| A nightly site's `latest` is of a newer major than the site | `manual` | Major upgrades are not run from Admin. |
 | Newer stack release on the site's channel (image installations) | `manual` | The update replaces the supervisor itself. `./ghost-docker self-update`. |
 | A newer Ghost of the site's major that needs a newer stack | `manual` | Names the stack release it needs. Reserved: no release declares this yet. |
 
@@ -112,9 +112,12 @@ image.
   an entry read back on start, before the first check finishes, expires on
   time too.
 - **Stack releases:** found the way `self-update --check` finds them.
-- **Nightly sites:** discovery pulls `ghost/nightly:latest` instead, and orders it
-  by when it was built, since two builds can report the same version. Only
-  nightly sites see nightly builds.
+- **Nightly sites:** discovery pulls `ghost/nightly:<major>` instead, the major
+  of the version the site runs, and orders it by when it was built, since two
+  builds can report the same version. It pulls `ghost/nightly:latest` only to
+  describe a newer major as a manual step. A major tag that is not published
+  offers nothing, and is not a failed check. Only nightly sites see nightly
+  builds.
 
 ### Target allowlisting
 

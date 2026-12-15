@@ -69,9 +69,9 @@ ghost-docker install --infra [--name NAME] [--email you@example.com] [--channel 
 | `--no-caddy` | A production site behind your own nginx or Apache: no Caddy, and 80 and 443 left to your proxy. See [Your own proxy](#your-own-proxy). |
 | `--name NAME` | The site's `COMPOSE_PROJECT_NAME`: lowercase letters, digits and dashes, at most 45 characters. Default: `ghost-example-com` in production, a generated `ghost-local-...` name locally. |
 | `--port PORT` | The loopback port Ghost is published on. Default: the first free port at or above 2368. |
-| `--version VERSION` | A Ghost version (`6.61.0`) or a full `next` image tag (`6-next-alpine`), pinned to its exact digest. |
+| `--version VERSION` | A Ghost version (`6.61.0`) or a full `next` image tag (`6-next-alpine`), pinned to its exact digest. On the nightly channel, a nightly tag: `latest` (default), `YYYYMMDD`, a major (`7`) or `<major>-YYYYMMDD`; see [Ghost channel](configuration.md#ghost-channel). |
 | `--ghost-image REPO` | Ghost's image repository, for testing your own Ghost builds. Not with `--import`. |
-| `--ghost-channel C` | `stable` (default) or `nightly` builds of Ghost's `main`, for testing only. See [Ghost channel](configuration.md#ghost-channel). |
+| `--ghost-channel C` | `stable` (default) or `nightly` builds of Ghost, for testing only. A nightly site follows its Ghost major's tag. See [Ghost channel](configuration.md#ghost-channel). |
 | `--with LIST` | Optional services; see [below](#optional-services). |
 | `--channel`, `--release` | Which ghost-docker release to install; see [Releases](#releases). |
 | `--no-prompt` | Never ask: every input must be an option. |

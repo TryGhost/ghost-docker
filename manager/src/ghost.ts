@@ -6,6 +6,7 @@
 // `-alpine` variants are, is refused. The pin written is `ghost@sha256:...`: a tag can move between two
 // requests and on the next `docker compose pull`; a digest cannot. Changing
 // GHOST_VERSION alone never changes what a site runs.
+import { major, valid } from 'semver';
 import { DaemonError, inspectImage, pullImage } from './docker/client.ts';
 import { DaemonTimeout, DaemonUnreachable } from './docker/transport.ts';
 import { CliError } from './errors.ts';
@@ -14,15 +15,30 @@ import type { Io } from './io.ts';
 export const DEFAULT_IMAGE = 'ghost';
 
 /**
- * Ghost's nightly builds of main, one a day: an opt-in channel, never for
- * production (docs/configuration.md#ghost-channel). Tagged by date and
- * `latest`, never by version; each reports a prerelease version with its
- * commit, such as 6.70.1-rc.0+53d6a80, so two builds can share a version.
+ * Ghost's nightly builds, one a day: an opt-in channel, never for production
+ * (docs/configuration.md#ghost-channel). Each build is tagged by the major in
+ * its ghost/package.json, `<major>` and `<major>-YYYYMMDD`; the builds of
+ * Ghost's main branch also move `latest` and `YYYYMMDD`. While the next major
+ * is built from its own branch, `latest` and the next major's tag differ.
+ * Never tagged by version: each reports a prerelease version with its commit,
+ * such as 6.70.1-rc.0+53d6a80, so two builds can share a version.
  */
 export const NIGHTLY_IMAGE = 'ghost/nightly';
 export const NIGHTLY_LATEST = 'latest';
-/** `latest`, or a build's date, YYYYMMDD. */
-export const NIGHTLY_TAG = /^(latest|\d{8})$/;
+/** `latest`, a build's date (YYYYMMDD), a major (`7`), or a major's build by date (`7-20261215`). */
+export const NIGHTLY_TAG = /^(latest|\d{8}|[1-9]\d{0,3}(-\d{8})?)$/;
+/** What a nightly tag can be, for a message refusing another. */
+export const NIGHTLY_TAG_FORMS =
+    'a major, such as 7, a build date, such as 20261015 or 7-20261015, or latest';
+
+/**
+ * The nightly tag a site on `version` follows: its major's, so a site keeps to
+ * its major's builds whichever major `latest` has moved to. Null when the
+ * version names no major.
+ */
+export function nightlyTrack(version: string): string | null {
+    return valid(version) === null ? null : String(major(version));
+}
 
 export const GHOST_CHANNELS = ['stable', 'nightly'] as const;
 export type GhostChannel = (typeof GHOST_CHANNELS)[number];
@@ -104,9 +120,7 @@ export async function resolveGhost(
     if (ghostChannelOf(image) === 'nightly') {
         tag = requested || NIGHTLY_LATEST;
         if (!NIGHTLY_TAG.test(tag)) {
-            throw new CliError(
-                `a nightly build is chosen by its date, such as 20261015, or latest: got '${tag}'`,
-            );
+            throw new CliError(`a nightly build is chosen by ${NIGHTLY_TAG_FORMS}: got '${tag}'`);
         }
     } else {
         tag = ghostTag(requested);
@@ -144,6 +158,9 @@ export async function pinnedCreated(
     return (await resolvePinned(io, image, tag, digest)).created;
 }
 
+/** A tag the registry does not have: never published, or since removed. */
+export class ImageNotFound extends CliError {}
+
 /** `image` pulled at `ref` (a tag or a digest), and what it is. */
 async function pullAndDescribe(
     io: Io,
@@ -156,7 +173,9 @@ async function pullAndDescribe(
     try {
         await pullImage(io.docker, image, ref);
     } catch (error) {
-        throw new CliError(
+        const Failure =
+            error instanceof DaemonError && error.status === 404 ? ImageNotFound : CliError;
+        throw new Failure(
             `${wanted} could not be pulled: ${describeDaemonError(error)}.\n` +
                 '  Check the version, and that this host can reach the registry.',
         );
