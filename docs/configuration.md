@@ -514,17 +514,34 @@ minimum and exact source-version requirement.
 ## Ghost channel
 
 A site runs Ghost's stable releases (`ghost`) unless it was installed with
-`--ghost-channel nightly`, which selects `ghost/nightly`: a build of Ghost's
-`main` branch each day, for testing, never for production. The channel is the
-site's `GHOST_IMAGE`; there is no other setting for it.
+`--ghost-channel nightly`, which selects `ghost/nightly`: a build of Ghost each
+day, for testing, never for production. The channel is the site's
+`GHOST_IMAGE`; there is no other setting for it.
 
-Nightly builds are tagged by their date (`20261015`) and `latest`, never by
-version, and each reports a prerelease version naming its commit, such as
+Nightly builds are tagged by the Ghost major they build, never by version:
+
+| Tag | Build |
+| --- | --- |
+| `latest` | The newest build of Ghost's `main` branch. |
+| `YYYYMMDD`, such as `20261015` | `main`'s build of that day. |
+| `<major>`, such as `7` | The newest build of that major. |
+| `<major>-YYYYMMDD`, such as `7-20261015` | That major's build of that day. |
+
+While the next major is built from its own branch, its tag (`7`) moves ahead
+of `latest`, which stays on `main`'s major; once that major reaches `main`, its
+tag continues from `main`'s builds. `install --ghost-channel nightly --version 7`
+puts a site on the 7 builds; without `--version`, a site starts from `latest`.
+
+Each build reports a prerelease version naming its commit, such as
 `6.70.1-rc.0+53d6a80`. Two builds can report the same version, so a nightly
-site's builds are ordered by when they were built, as the images say. `update`
-and the upgrade supervisor on a nightly site move it only to a newer build of
-the same Ghost major, pinned by digest like any other: `update latest` or
-`update 20261015`, never a version. Only nightly sites see nightly builds.
+site's builds are ordered by when they were built, as the images say. A
+nightly site follows the tag of the major it runs, read from its Ghost
+version, whichever tag it was installed from: `update` and the upgrade
+supervisor move it only to a newer build of that major (`ghost/nightly:7` for
+a site on Ghost 7), pinned by digest like any other. `update` also takes any
+tag above, such as `update 7-20261015`, never a version, and refuses a build
+of another major. A newer major on `latest` is offered by the supervisor only
+as a manual step. Only nightly sites see nightly builds.
 
 Moving a site between channels is not supported yet. A nightly's database may
 be ahead of the next stable release, and switching the image does not undo its

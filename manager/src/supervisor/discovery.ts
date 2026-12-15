@@ -10,7 +10,9 @@ import { pullImage, runOnce, splitReference } from '../docker/client.ts';
 import { nightlyOrder } from '../ghost-update.ts';
 import {
     ghostChannelOf,
+    ImageNotFound,
     NIGHTLY_LATEST,
+    nightlyTrack,
     resolveGhost,
     variantOf,
     type ResolvedGhost,
@@ -61,55 +63,89 @@ const offerOf = (fromVersion: string, to: ResolvedGhost): Offer => ({
 
 const OPERATOR_GUIDE = 'https://github.com/TryGhost/ghost-docker/blob/next-docker/docs/install.md';
 
-/** The newest nightly build, when the site follows Ghost's nightly channel. */
+/**
+ * `tag` of the site's nightly image, or null when the registry has no such
+ * tag: a major whose builds are not published, or no longer are. Any other
+ * failure propagates, a failed check.
+ */
+async function nightlyTag(io: Io, image: string, tag: string): Promise<ResolvedGhost | null> {
+    try {
+        return await resolveGhost(io, tag, image);
+    } catch (error) {
+        if (error instanceof ImageNotFound) {
+            io.stdout(`${image}:${tag} is not published.\n`);
+            return null;
+        }
+        throw error;
+    }
+}
+
+/**
+ * The nightly updates of a site on Ghost's nightly channel. The newest build
+ * of the site's own major, `<major>`, is offered one-click; `latest`, the
+ * builds of Ghost's main branch, is read only to describe a move to a newer
+ * major, a manual step. The site's major is read from the version it runs, so
+ * a site installed from `latest` follows its major's tag from then on.
+ */
 async function nightlyUpdates(io: Io, metadata: Metadata): Promise<Found> {
     const from = metadata.ghost;
-    const latest = await resolveGhost(io, NIGHTLY_LATEST, from.image);
+    const track = nightlyTrack(from.version);
+    if (track === null) {
+        io.stdout(`the site runs Ghost ${from.version}, which names no major to follow.\n`);
+        return NOTHING;
+    }
+    const current = Number(track);
+    const found: Found = { oneClick: [], manual: [] };
+
+    const latest = await nightlyTag(io, from.image, NIGHTLY_LATEST);
+    if (latest !== null && valid(latest.version) !== null && major(latest.version) > current) {
+        io.stdout(
+            `${from.image}:${NIGHTLY_LATEST} is Ghost ${latest.version}, another major, offered as a manual step.\n`,
+        );
+        found.manual.push({
+            component: 'ghost',
+            fromVersion: from.version,
+            toVersion: latest.version,
+            reason: `Ghost's nightly builds have moved to Ghost ${major(latest.version)}, a major upgrade, which is never run from Admin.`,
+            steps: [
+                `ghost-docker does not yet upgrade a site across Ghost major versions. Follow the operator guide: ${OPERATOR_GUIDE}`,
+            ],
+        });
+    }
+
+    const newest = await nightlyTag(io, from.image, track);
+    if (newest === null) {
+        return found;
+    }
     // What the pull resolved, for an offer that does not appear: a registry
-    // mirror can serve an older `latest`, which looks like nothing newer.
-    // Logged before ordering, which can fail, then the verdict.
-    const name = `${from.image}:${NIGHTLY_LATEST}`;
+    // mirror can serve an older tag, which looks like nothing newer. Logged
+    // before ordering, which can fail, then the verdict.
+    const name = `${from.image}:${track}`;
     io.stdout(
-        `${name} is ${latest.digest} (Ghost ${latest.version}, built ${latest.created ?? 'at an unknown time'}); ` +
+        `${name} is ${newest.digest} (Ghost ${newest.version}, built ${newest.created ?? 'at an unknown time'}); ` +
             `the site runs ${from.digest}.\n`,
     );
-    const found = (verdict: string) => io.stdout(`${name} is ${verdict}.\n`);
-    if (latest.digest === from.digest) {
-        found("the site's own build");
-        return NOTHING;
+    const verdict = (said: string) => io.stdout(`${name} is ${said}.\n`);
+    if (newest.digest === from.digest) {
+        verdict("the site's own build");
+        return found;
     }
-    if (valid(latest.version) === null) {
-        found('not a version to compare');
-        return NOTHING;
-    }
-    const entry = { component: 'ghost', fromVersion: from.version, toVersion: latest.version };
-    if (major(latest.version) !== major(from.version)) {
-        found('another major, offered as a manual step');
-        return {
-            oneClick: [],
-            manual: [
-                {
-                    ...entry,
-                    reason: `Ghost's nightly builds have moved to Ghost ${major(latest.version)}, a major upgrade, which is never run from Admin.`,
-                    steps: [
-                        `ghost-docker does not yet upgrade a site across Ghost major versions. Follow the operator guide: ${OPERATOR_GUIDE}`,
-                    ],
-                },
-            ],
-        };
+    if (valid(newest.version) === null || major(newest.version) !== current) {
+        verdict(`Ghost ${newest.version}, not a build of Ghost ${track}`);
+        return found;
     }
     // A failure to read the site's build propagates: a failed check, which
     // discover() reports, keeping the last result. Older or unorderable
     // builds are nothing to offer; the job orders them again before it runs.
-    const { order, built } = await nightlyOrder(io, from, latest);
-    found(
+    const { order, built } = await nightlyOrder(io, from, newest);
+    verdict(
         `${order === 'unknown' ? 'cannot be ordered against' : `${order} than`} the site's build, ` +
             `built ${built ?? 'at an unknown time'}`,
     );
-    if (order !== 'newer') {
-        return NOTHING;
+    if (order === 'newer') {
+        found.oneClick.push(offerOf(from.version, newest));
     }
-    return { oneClick: [offerOf(from.version, latest)], manual: [] };
+    return found;
 }
 
 /**
