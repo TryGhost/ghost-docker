@@ -93,7 +93,9 @@ tags=$(curl --silent --fail --max-time 30 \
     jq -r '.results[].name')
 latest_digest=$(tag_digest latest)
 TRACK=""
-for tag in $(grep -E '^[0-9]+$' <<<"$tags" || true); do
+# A major is 1-4 digits, as manager/src/ghost.ts's NIGHTLY_TAG has it; a date tag
+# (20261015) is on latest's build too and must not be taken for one.
+for tag in $(grep -E '^[1-9][0-9]{0,3}$' <<<"$tags" || true); do
     if [[ $(tag_digest "$tag") == "$latest_digest" ]]; then
         TRACK=$tag
         break
