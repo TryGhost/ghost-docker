@@ -4,8 +4,10 @@
 #   tests/e2e/ghost-nightly.sh
 #
 # A local site with the upgrade supervisor is installed on an older nightly
-# build of Ghost's main branch, chosen by its major's date tag (6-20261015).
-# The site follows its major's tag (6): the supervisor offers that tag's build
+# build of main's major, chosen by a date tag: its major's (6-20261015) when
+# Hub holds an older one, else main's (20261015), as a site installed before
+# major tags existed was. Either way the site follows its major's tag (6),
+# read from the version it runs: the supervisor offers that tag's build
 # one-click, though both may report the same version, and a request made by
 # hand moves the site to it across whatever migrations main has gained since.
 # update then has nothing newer.
@@ -86,8 +88,10 @@ tag_digest() {
 }
 
 step "Choose an older nightly build of main's major"
-# The tags, newest first: main's major is the major tag on latest's build, and
-# the newest of its date tags not on that build is the one to start from.
+# The tags, newest first: main's major is the major tag on latest's build. The
+# build to start from is the newest date tag not on latest's build: of that
+# major (6-20261015) first, else of main (20261015). The major's own date tags
+# begin only with the first build that was tagged by major.
 tags=$(curl --silent --fail --max-time 30 \
     'https://hub.docker.com/v2/repositories/ghost/nightly/tags?page_size=50&ordering=last_updated' |
     jq -r '.results[].name')
@@ -103,7 +107,8 @@ for tag in $(grep -E '^[1-9][0-9]{0,3}$' <<<"$tags" || true); do
 done
 [[ -n $TRACK ]] || fail "no major tag (6, 7) is on latest's build: are major tags published yet?" "$tags"
 FROM=""
-for tag in $(grep -E "^$TRACK-[0-9]{8}\$" <<<"$tags" || true); do
+for tag in $(grep -E "^$TRACK-[0-9]{8}\$" <<<"$tags" || true) \
+    $(grep -E '^[0-9]{8}$' <<<"$tags" || true); do
     if [[ $(tag_digest "$tag") != "$latest_digest" ]]; then
         FROM=$tag
         break
@@ -131,6 +136,10 @@ PROJECT=$(setting "$S" COMPOSE_PROJECT_NAME)
 [[ $(setting "$S" GHOST_IMAGE_REF) == ghost/nightly@sha256:* ]] || fail "the build is not pinned by digest"
 from_version=$(compose_in "$S" exec -T ghost printenv GHOST_VERSION)
 from_ref=$(setting "$S" GHOST_IMAGE_REF)
+# A main date tag from before main moved majors is of the older major, which
+# no longer follows latest: the site would then have nothing to be offered.
+[[ ${from_version%%.*} == "$TRACK" ]] ||
+    fail "$FROM is Ghost $from_version, not a build of Ghost $TRACK" "$tags"
 ok "Ghost $from_version, $from_ref"
 
 step "The supervisor offers the newest build of Ghost $TRACK one-click"
