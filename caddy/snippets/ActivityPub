@@ -2,18 +2,34 @@
 #
 # args[0] — ActivityPub upstream. Either the site's own service
 # (activitypub-<project>:8080) or the hosted service.
+#
+# Requests carry the upstream's own Host, so a proxy in front of the hosted
+# service (which routes on Host) can route them, and the site's domain in
+# X-Forwarded-Host, which the ActivityPub service reads instead.
 handle /.ghost/activitypub/* {
-	reverse_proxy {args[0]}
+	reverse_proxy {args[0]} {
+		header_up Host {upstream_hostport}
+		header_up X-Forwarded-Host {host}
+	}
 }
 
 handle /.well-known/webfinger {
-	reverse_proxy {args[0]}
+	reverse_proxy {args[0]} {
+		header_up Host {upstream_hostport}
+		header_up X-Forwarded-Host {host}
+	}
 }
 
 handle /.well-known/nodeinfo {
-	reverse_proxy {args[0]}
+	reverse_proxy {args[0]} {
+		header_up Host {upstream_hostport}
+		header_up X-Forwarded-Host {host}
+	}
 }
 
 handle /.well-known/atproto-did {
-	reverse_proxy {args[0]}
+	reverse_proxy {args[0]} {
+		header_up Host {upstream_hostport}
+		header_up X-Forwarded-Host {host}
+	}
 }
